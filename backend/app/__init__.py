@@ -1,0 +1,1 @@
+"""Digi Hamkar backend application."""
