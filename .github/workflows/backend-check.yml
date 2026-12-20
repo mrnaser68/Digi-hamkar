@@ -1,0 +1,32 @@
+name: Backend checks
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-check.yml"
+  pull_request:
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-check.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backend-smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+      - name: Compile Python files
+        run: python -m compileall -q backend/app
+      - name: Import FastAPI application
+        working-directory: backend
+        env:
+          DATABASE_URL: sqlite:///./ci-test.db
+          ADMIN_API_KEY: ci-test-admin-key
+        run: python -c "from app.main import app; print(app.title, app.version)"
