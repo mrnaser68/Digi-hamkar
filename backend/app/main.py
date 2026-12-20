@@ -44,7 +44,17 @@ SMS_SENDER = os.getenv("SMS_SENDER", "").strip()
 REMINDER_JOB_SECRET = os.getenv("REMINDER_JOB_SECRET", "").strip()
 logger = logging.getLogger("digi_hamkar.sms")
 
-engine_options = {"connect_args": {"check_same_thread": False}} if DATABASE_URL.startswith("sqlite") else {}
+if DATABASE_URL.startswith("sqlite"):
+    engine_options = {"connect_args": {"check_same_thread": False}}
+else:
+    # Supabase pooler connections can go idle while Render free instances sleep.
+    # Validate pooled connections and fail quickly instead of hanging product requests.
+    engine_options = {
+        "pool_pre_ping": True,
+        "pool_recycle": 300,
+        "pool_timeout": 15,
+        "connect_args": {"connect_timeout": 10},
+    }
 engine = create_engine(DATABASE_URL, **engine_options)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
@@ -375,6 +385,13 @@ def root() -> dict:
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "project": "Digi Hamkar", "version": app.version}
+
+
+@app.get("/health/db")
+def database_health(db: Session = Depends(get_db)) -> dict:
+    # Separate readiness check: confirms the API can actually reach Supabase.
+    db.execute(select(1))
+    return {"status": "ok", "database": "connected", "project": "Digi Hamkar"}
 
 
 @app.get("/api/v1/products", response_model=list[ProductOut])
