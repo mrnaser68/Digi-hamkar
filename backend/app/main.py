@@ -4,6 +4,8 @@ import json
 import os
 import uuid
 import logging
+import hashlib
+import secrets
 import urllib.request
 import urllib.error
 from datetime import date, datetime, timezone, timedelta
@@ -45,9 +47,21 @@ class Base(DeclarativeBase):
     pass
 
 
+class Seller(Base):
+    __tablename__ = "sellers"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    phone: Mapped[str] = mapped_column(String(30), unique=True, index=True)
+    email: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    api_key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
 class Product(Base):
     __tablename__ = "products"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    seller_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(180), index=True)
     description: Mapped[str] = mapped_column(Text, default="")
     price: Mapped[Decimal] = mapped_column(Numeric(14, 2))
@@ -95,6 +109,8 @@ with engine.begin() as connection:
         if column not in existing:
             connection.execute(text(f"ALTER TABLE orders ADD COLUMN {column} {sql_type}"))
     product_existing = {column["name"] for column in inspect(engine).get_columns("products")}
+    if "seller_id" not in product_existing:
+        connection.execute(text("ALTER TABLE products ADD COLUMN seller_id INTEGER"))
     product_additions = {
         "bank_account_name": "VARCHAR(160)",
         "bank_card_number": "VARCHAR(32)",
@@ -109,7 +125,7 @@ with engine.begin() as connection:
         if column not in order_existing:
             connection.execute(text(f"ALTER TABLE orders ADD COLUMN {column} {sql_type}"))
 
-app = FastAPI(title="Digi Hamkar API", description="هسته پلتفرم فروشگاهی دیجی همکار", version="0.3.0")
+app = FastAPI(title="Digi Hamkar API", description="هسته پلتفرم فروشگاهی دیجی همکار", version="0.4.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS if "*" not in CORS_ORIGINS else ["*"],
@@ -117,6 +133,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+class SellerCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    phone: str = Field(min_length=8, max_length=30)
+    email: str | None = None
 
 
 class ProductCreate(BaseModel):
@@ -129,11 +151,13 @@ class ProductCreate(BaseModel):
     bank_card_number: str | None = None
     bank_sheba: str | None = None
     bank_pol: str | None = None
+    seller_id: int | None = None
 
 
 class ProductOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    seller_id: int | None = None
     title: str
     description: str
     price: Decimal
@@ -187,6 +211,17 @@ def require_admin(x_admin_api_key: str | None = Header(default=None)) -> None:
         raise HTTPException(status_code=503, detail="ابتدا ADMIN_API_KEY امن را در تنظیمات سرور قرار دهید.")
     if x_admin_api_key != ADMIN_API_KEY:
         raise HTTPException(status_code=401, detail="کلید مدیریت نامعتبر است.")
+
+
+
+def require_seller(x_seller_api_key: str | None = Header(default=None), db: Session = Depends(get_db)) -> Seller:
+    if not x_seller_api_key:
+        raise HTTPException(status_code=401, detail="کلید فروشنده ارسال نشده است.")
+    key_hash = hashlib.sha256(x_seller_api_key.encode("utf-8")).hexdigest()
+    seller = db.scalar(select(Seller).where(Seller.api_key_hash == key_hash, Seller.is_active.is_(True)))
+    if not seller:
+        raise HTTPException(status_code=401, detail="کلید فروشنده نامعتبر یا غیرفعال است.")
+    return seller
 
 
 def order_out(order: Order) -> dict:
@@ -270,9 +305,93 @@ def get_product(product_id: int, db: Session = Depends(get_db)) -> Product:
     return product
 
 
+
+@app.post("/api/v1/admin/sellers", dependencies=[Depends(require_admin)])
+def create_seller(payload: SellerCreate, db: Session = Depends(get_db)) -> dict:
+    if db.scalar(select(Seller).where(Seller.phone == payload.phone)):
+        raise HTTPException(status_code=409, detail="برای این شماره موبایل قبلاً فروشنده ثبت شده است.")
+    raw_key = "dhs_" + secrets.token_urlsafe(36)
+    seller = Seller(**payload.model_dump(), api_key_hash=hashlib.sha256(raw_key.encode("utf-8")).hexdigest())
+    db.add(seller)
+    db.commit()
+    db.refresh(seller)
+    return {"seller": {"id": seller.id, "name": seller.name, "phone": seller.phone,
+                       "email": seller.email, "is_active": seller.is_active, "created_at": seller.created_at},
+            "api_key": raw_key, "warning": "این کلید فقط همین یک‌بار نمایش داده می‌شود؛ آن را محرمانه نگه دارید."}
+
+
+@app.get("/api/v1/admin/sellers", dependencies=[Depends(require_admin)])
+def admin_list_sellers(db: Session = Depends(get_db)) -> list[dict]:
+    sellers = list(db.scalars(select(Seller).order_by(Seller.id.desc())).all())
+    result = []
+    for seller in sellers:
+        count = len(list(db.scalars(select(Product.id).where(Product.seller_id == seller.id)).all()))
+        result.append({"id": seller.id, "name": seller.name, "phone": seller.phone,
+                       "email": seller.email, "is_active": seller.is_active, "product_count": count})
+    return result
+
+
+@app.get("/api/v1/seller/me")
+def seller_me(seller: Seller = Depends(require_seller)) -> dict:
+    return {"id": seller.id, "name": seller.name, "phone": seller.phone, "email": seller.email}
+
+
+@app.get("/api/v1/seller/products", response_model=list[ProductOut])
+def seller_products(seller: Seller = Depends(require_seller), db: Session = Depends(get_db)) -> list[Product]:
+    return list(db.scalars(select(Product).where(Product.seller_id == seller.id).order_by(Product.id.desc())).all())
+
+
+@app.post("/api/v1/seller/products", response_model=ProductOut)
+def seller_create_product(payload: ProductCreate, seller: Seller = Depends(require_seller), db: Session = Depends(get_db)) -> Product:
+    data = payload.model_dump()
+    data.pop("seller_id", None)
+    product = Product(**data, seller_id=seller.id)
+    db.add(product)
+    db.commit()
+    db.refresh(product)
+    return product
+
+
+@app.get("/api/v1/seller/orders")
+def seller_orders(seller: Seller = Depends(require_seller), db: Session = Depends(get_db)) -> list[dict]:
+    result = []
+    for order in db.scalars(select(Order).order_by(Order.id.desc())).all():
+        all_items = json.loads(order.items_json or "[]")
+        own_items = [item for item in all_items if item.get("seller_id") == seller.id]
+        if not own_items:
+            continue
+        subtotal = sum((Decimal(str(item.get("unit_price", "0"))) * int(item.get("quantity", 1)) for item in own_items), Decimal("0"))
+        result.append({"id": order.id, "customer_name": order.customer_name, "phone": order.phone,
+                       "address": order.address, "items": own_items, "seller_total": subtotal,
+                       "is_shared_order": len(own_items) != len(all_items), "status": order.status,
+                       "payment_method": order.payment_method, "payment_status": order.payment_status,
+                       "due_date": order.due_date, "created_at": order.created_at})
+    return result
+
+
+@app.patch("/api/v1/seller/orders/{order_id}/status")
+def seller_update_order_status(order_id: int, payload: OrderStatusUpdate,
+                               seller: Seller = Depends(require_seller), db: Session = Depends(get_db)) -> dict:
+    order = db.get(Order, order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="سفارش پیدا نشد.")
+    all_items = json.loads(order.items_json or "[]")
+    own_items = [item for item in all_items if item.get("seller_id") == seller.id]
+    if not own_items:
+        raise HTTPException(status_code=403, detail="این سفارش متعلق به فروشگاه شما نیست.")
+    if len(own_items) != len(all_items):
+        raise HTTPException(status_code=409, detail="این سفارش چندفروشندگی است؛ تغییر وضعیت کلی آن از پنل فروشنده مجاز نیست.")
+    order.status = payload.status
+    db.commit()
+    return {"id": order.id, "status": order.status}
+
+
 @app.post("/api/v1/admin/products", response_model=ProductOut, dependencies=[Depends(require_admin)])
 def create_product(payload: ProductCreate, db: Session = Depends(get_db)) -> Product:
-    product = Product(**payload.model_dump())
+    data = payload.model_dump()
+    if data.get("seller_id") is not None and not db.get(Seller, data["seller_id"]):
+        raise HTTPException(status_code=404, detail="فروشنده انتخاب‌شده پیدا نشد.")
+    product = Product(**data)
     db.add(product)
     db.commit()
     db.refresh(product)
@@ -383,7 +502,7 @@ async def create_order(
     for item in order_items:
         product = products[item.product_id]
         item_snapshots.append({
-            **item.model_dump(), "title": product.title, "unit_price": str(product.price),
+            **item.model_dump(), "seller_id": product.seller_id, "title": product.title, "unit_price": str(product.price),
             "bank_account_name": product.bank_account_name,
             "bank_card_number": product.bank_card_number,
             "bank_sheba": product.bank_sheba, "bank_pol": product.bank_pol,
