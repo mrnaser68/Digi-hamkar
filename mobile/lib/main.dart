@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:image_picker/image_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
@@ -171,6 +172,10 @@ class _StoreHomePageState extends State<StoreHomePage> {
       return;
     }
     final name = TextEditingController(), phone = TextEditingController(), address = TextEditingController();
+    final picker = ImagePicker();
+    XFile? receipt;
+    DateTime paymentDate = DateTime.now();
+    String paymentMethod = 'card_to_card';
     final formKey = GlobalKey<FormState>();
     bool submitting = false;
     String? errorText;
@@ -205,6 +210,46 @@ class _StoreHomePageState extends State<StoreHomePage> {
             const SizedBox(height: 8),
             TextFormField(controller: address, textDirection: TextDirection.rtl, minLines: 2, maxLines: 3, decoration: const InputDecoration(labelText: 'نشانی کامل تحویل', border: OutlineInputBorder()),
               validator: (v) => v == null || v.trim().length < 5 ? 'نشانی کامل را وارد کنید' : null),
+            const SizedBox(height: 14),
+            const Align(alignment: Alignment.centerRight, child: Text('روش پرداخت', style: TextStyle(color: ink, fontWeight: FontWeight.bold))),
+            const SizedBox(height: 7),
+            DropdownButtonFormField<String>(
+              value: paymentMethod,
+              decoration: const InputDecoration(border: OutlineInputBorder(), contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
+              items: const [
+                DropdownMenuItem(value: 'card_to_card', child: Text('کارت به کارت')),
+                DropdownMenuItem(value: 'pol', child: Text('انتقال پل')),
+                DropdownMenuItem(value: 'sheba', child: Text('انتقال شبا')),
+                DropdownMenuItem(value: 'escrow', child: Text('پرداخت امانی')),
+                DropdownMenuItem(value: 'credit', child: Text('خرید نسیه')),
+              ],
+              onChanged: submitting ? null : (v) => setSheetState(() { if (v != null) paymentMethod = v; }),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: submitting ? null : () async {
+                final selected = await showDatePicker(context: context, initialDate: paymentDate,
+                  firstDate: DateTime(2020), lastDate: DateTime(2100), helpText: 'تاریخ پرداخت یا سررسید');
+                if (selected != null) setSheetState(() => paymentDate = selected);
+              },
+              icon: const Icon(Icons.calendar_month),
+              label: Text('تاریخ پرداخت / سررسید: ${paymentDate.year}/${paymentDate.month.toString().padLeft(2, '0')}/${paymentDate.day.toString().padLeft(2, '0')}'),
+            ),
+            if (paymentMethod == 'card_to_card' || paymentMethod == 'pol' || paymentMethod == 'sheba') ...[
+              const SizedBox(height: 6),
+              OutlinedButton.icon(
+                onPressed: submitting ? null : () async {
+                  final picked = await picker.pickImage(source: ImageSource.gallery, imageQuality: 82, maxWidth: 1800);
+                  if (picked != null) setSheetState(() => receipt = picked);
+                },
+                icon: const Icon(Icons.upload_file),
+                label: Text(receipt == null ? 'بارگذاری تصویر رسید پرداخت (الزامی)' : 'رسید انتخاب شد: ${receipt!.name}'),
+              ),
+              const Text('فرمت مجاز JPG، PNG یا WEBP · حداکثر ۵ مگابایت', textAlign: TextAlign.right,
+                style: TextStyle(color: Colors.black45, fontSize: 10)),
+            ] else
+              const Text('این سفارش به‌صورت امانی/نسیه ثبت می‌شود و پرداخت آن در تاریخ سررسید پیگیری خواهد شد.',
+                textDirection: TextDirection.rtl, style: TextStyle(color: Colors.black54, fontSize: 11, height: 1.6)),
             if (errorText != null) Padding(padding: const EdgeInsets.only(top: 9), child: Text(errorText!, style: const TextStyle(color: red, fontSize: 12))),
             const SizedBox(height: 12),
             FilledButton(style: FilledButton.styleFrom(backgroundColor: red, padding: const EdgeInsets.symmetric(vertical: 14)),
@@ -212,10 +257,18 @@ class _StoreHomePageState extends State<StoreHomePage> {
                 if (!formKey.currentState!.validate()) return;
                 setSheetState(() { submitting = true; errorText = null; });
                 try {
-                  final response = await http.post(Uri.parse('$apiBaseUrl/api/v1/orders'),
-                    headers: {'Content-Type': 'application/json'},
-                    body: jsonEncode({'customer_name': name.text.trim(), 'phone': phone.text.trim(), 'address': address.text.trim(),
-                      'items': cart.entries.map((e) => {'product_id': e.key, 'quantity': e.value}).toList()})).timeout(const Duration(seconds: 25));
+                  final request = http.MultipartRequest('POST', Uri.parse('$apiBaseUrl/api/v1/orders'));
+                  request.fields.addAll({
+                    'customer_name': name.text.trim(),
+                    'phone': phone.text.trim(),
+                    'address': address.text.trim(),
+                    'items': jsonEncode(cart.entries.map((e) => {'product_id': e.key, 'quantity': e.value}).toList()),
+                    'payment_method': paymentMethod,
+                    'payment_date': paymentDate.toIso8601String().substring(0, 10),
+                  });
+                  if (receipt != null) request.files.add(await http.MultipartFile.fromPath('receipt', receipt!.path));
+                  final streamed = await request.send().timeout(const Duration(seconds: 35));
+                  final response = await http.Response.fromStream(streamed);
                   if (response.statusCode != 201) {
                     var detail = 'ثبت سفارش انجام نشد.';
                     try { detail = jsonDecode(response.body)['detail']?.toString() ?? detail; } catch (_) {}
@@ -233,7 +286,7 @@ class _StoreHomePageState extends State<StoreHomePage> {
               child: submitting ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                 : const Text('ثبت نهایی سفارش', style: TextStyle(fontWeight: FontWeight.bold))),
             const SizedBox(height: 6),
-            const Text('پرداخت آنلاین هنوز فعال نیست؛ سفارش در پنل مدیریت ثبت می‌شود.', textAlign: TextAlign.center, style: TextStyle(color: Colors.black45, fontSize: 10)),
+            const Text('رسید پرداخت بانکی برای بررسی مدیر ثبت می‌شود؛ سفارش امانی و نسیه نیز با تاریخ سررسید ذخیره خواهد شد.', textAlign: TextAlign.center, style: TextStyle(color: Colors.black45, fontSize: 10)),
           ])))));
       })).whenComplete(() { name.dispose(); phone.dispose(); address.dispose(); });
   }
