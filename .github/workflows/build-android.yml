@@ -24,6 +24,32 @@ jobs:
         working-directory: mobile
         run: flutter create --platforms=android --project-name digi_hamkar .
 
+      - name: Ensure Android network permissions
+        working-directory: mobile
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/src/main/AndroidManifest.xml")
+          manifest = path.read_text(encoding="utf-8")
+          permissions = [
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+          ]
+          missing = [
+              f'    <uses-permission android:name="{permission}" />'
+              for permission in permissions
+              if f'android:name="{permission}"' not in manifest
+          ]
+          if missing:
+              marker = "    <application"
+              if marker not in manifest:
+                  raise SystemExit("AndroidManifest.xml has no application element")
+              manifest = manifest.replace(marker, "\n".join(missing) + "\n" + marker, 1)
+              path.write_text(manifest, encoding="utf-8")
+          print("Android network permissions verified.")
+          PY
+
       - name: Install dependencies
         working-directory: mobile
         run: flutter pub get
