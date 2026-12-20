@@ -30,7 +30,7 @@ jobs:
 
       - name: Build release APK
         working-directory: mobile
-        run: flutter build apk --release
+        run: flutter build apk --release --dart-define=API_BASE_URL=https://digi-hamkar-api-f6p7.onrender.com
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
