@@ -10,6 +10,7 @@ from typing import Generator
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile, status
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -155,7 +156,7 @@ def order_out(order: Order) -> dict:
         "id": order.id, "customer_name": order.customer_name, "phone": order.phone,
         "address": order.address, "total_amount": order.total_amount, "status": order.status,
         "payment_method": order.payment_method, "payment_date": order.payment_date,
-        "receipt_url": f"/uploads/{order.receipt_path}" if order.receipt_path else None,
+        "receipt_url": f"/api/v1/admin/orders/{order.id}/receipt" if order.receipt_path else None,
         "payment_status": order.payment_status, "created_at": order.created_at,
     }
 
@@ -224,6 +225,18 @@ def update_order_status(order_id: int, payload: OrderStatusUpdate, db: Session =
     return order_out(order)
 
 
+@app.get("/api/v1/admin/orders/{order_id}/receipt", dependencies=[Depends(require_admin)])
+def get_order_receipt(order_id: int, db: Session = Depends(get_db)) -> FileResponse:
+    order = db.get(Order, order_id)
+    if not order or not order.receipt_path:
+        raise HTTPException(status_code=404, detail="رسید این سفارش پیدا نشد.")
+    path = UPLOAD_DIR / order.receipt_path
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="فایل رسید در فضای ذخیره‌سازی موجود نیست.")
+    media_type = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}.get(path.suffix.lower(), "application/octet-stream")
+    return FileResponse(path, media_type=media_type, filename=f"order-{order_id}-receipt{path.suffix}")
+
+
 @app.patch("/api/v1/admin/orders/{order_id}/payment", dependencies=[Depends(require_admin)])
 def update_payment_status(order_id: int, payload: PaymentStatusUpdate, db: Session = Depends(get_db)) -> dict:
     order = db.get(Order, order_id)
@@ -290,6 +303,5 @@ async def create_order(
 
 
 ADMIN_DIR = Path(__file__).resolve().parents[2] / "admin"
-app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 if ADMIN_DIR.exists():
     app.mount("/admin", StaticFiles(directory=str(ADMIN_DIR), html=True), name="admin")
