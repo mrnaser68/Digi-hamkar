@@ -10,6 +10,7 @@ from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Generator
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile, status
@@ -218,7 +219,7 @@ def send_payment_reminder(phone: str, message: str) -> None:
 def send_due_payment_reminders(x_job_secret: str | None = Header(default=None), db: Session = Depends(get_db)) -> dict:
     if not REMINDER_JOB_SECRET or x_job_secret != REMINDER_JOB_SECRET:
         raise HTTPException(status_code=401, detail="دسترسی این عملیات مجاز نیست.")
-    target_date = date.today() + timedelta(days=2)
+    target_date = datetime.now(ZoneInfo(os.getenv("PAYMENT_TIMEZONE", "Asia/Tehran"))).date() + timedelta(days=2)
     due_orders = list(db.scalars(select(Order).where(
         Order.due_date == target_date,
         Order.reminder_sent_at.is_(None),
