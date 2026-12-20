@@ -3,6 +3,9 @@ from __future__ import annotations
 import json
 import os
 import uuid
+import logging
+import urllib.request
+import urllib.error
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -26,6 +29,11 @@ UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", str(Path(__file__).resolve().parents[1
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 MAX_RECEIPT_BYTES = 5 * 1024 * 1024
 ALLOWED_RECEIPT_TYPES = {"image/jpeg", "image/png", "image/webp"}
+SMS_API_URL = os.getenv("SMS_API_URL", "").strip()
+SMS_API_TOKEN = os.getenv("SMS_API_TOKEN", "").strip()
+SMS_SENDER = os.getenv("SMS_SENDER", "").strip()
+REMINDER_JOB_SECRET = os.getenv("REMINDER_JOB_SECRET", "").strip()
+logger = logging.getLogger("digi_hamkar.sms")
 
 engine_options = {"connect_args": {"check_same_thread": False}} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, **engine_options)
@@ -45,6 +53,10 @@ class Product(Base):
     image_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     category: Mapped[str] = mapped_column(String(100), default="عمومی")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    bank_account_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    bank_card_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    bank_sheba: Mapped[str | None] = mapped_column(String(34), nullable=True)
+    bank_pol: Mapped[str | None] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
@@ -61,6 +73,8 @@ class Order(Base):
     payment_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     receipt_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     payment_status: Mapped[str] = mapped_column(String(30), default="pending")
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    reminder_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
@@ -79,8 +93,22 @@ with engine.begin() as connection:
     for column, sql_type in additions.items():
         if column not in existing:
             connection.execute(text(f"ALTER TABLE orders ADD COLUMN {column} {sql_type}"))
+    product_existing = {column["name"] for column in inspect(engine).get_columns("products")}
+    product_additions = {
+        "bank_account_name": "VARCHAR(160)",
+        "bank_card_number": "VARCHAR(32)",
+        "bank_sheba": "VARCHAR(34)",
+        "bank_pol": "VARCHAR(100)",
+    }
+    for column, sql_type in product_additions.items():
+        if column not in product_existing:
+            connection.execute(text(f"ALTER TABLE products ADD COLUMN {column} {sql_type}"))
+    order_existing = {column["name"] for column in inspect(engine).get_columns("orders")}
+    for column, sql_type in {"due_date": "DATE", "reminder_sent_at": "TIMESTAMP"}.items():
+        if column not in order_existing:
+            connection.execute(text(f"ALTER TABLE orders ADD COLUMN {column} {sql_type}"))
 
-app = FastAPI(title="Digi Hamkar API", description="هسته پلتفرم فروشگاهی دیجی همکار", version="0.2.0")
+app = FastAPI(title="Digi Hamkar API", description="هسته پلتفرم فروشگاهی دیجی همکار", version="0.3.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS if "*" not in CORS_ORIGINS else ["*"],
@@ -96,6 +124,10 @@ class ProductCreate(BaseModel):
     price: Decimal = Field(gt=0)
     image_url: str | None = None
     category: str = "عمومی"
+    bank_account_name: str | None = None
+    bank_card_number: str | None = None
+    bank_sheba: str | None = None
+    bank_pol: str | None = None
 
 
 class ProductOut(BaseModel):
@@ -107,6 +139,10 @@ class ProductOut(BaseModel):
     image_url: str | None
     category: str
     is_active: bool
+    bank_account_name: str | None = None
+    bank_card_number: str | None = None
+    bank_sheba: str | None = None
+    bank_pol: str | None = None
 
 
 class OrderItem(BaseModel):
@@ -131,6 +167,7 @@ class OrderOut(BaseModel):
     status: str
     payment_method: str
     payment_date: date | None
+    due_date: date | None
     receipt_url: str | None
     payment_status: str
     created_at: datetime
@@ -156,9 +193,50 @@ def order_out(order: Order) -> dict:
         "id": order.id, "customer_name": order.customer_name, "phone": order.phone,
         "address": order.address, "total_amount": order.total_amount, "status": order.status,
         "payment_method": order.payment_method, "payment_date": order.payment_date,
+        "due_date": order.due_date,
+        "items": json.loads(order.items_json) if order.items_json else [],
         "receipt_url": f"/api/v1/admin/orders/{order.id}/receipt" if order.receipt_path else None,
         "payment_status": order.payment_status, "created_at": order.created_at,
     }
+
+
+
+def send_payment_reminder(phone: str, message: str) -> None:
+    if not SMS_API_URL or not SMS_API_TOKEN:
+        raise RuntimeError("SMS_API_URL و SMS_API_TOKEN تنظیم نشده‌اند.")
+    payload = json.dumps({"to": phone, "message": message, "from": SMS_SENDER or None}, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        SMS_API_URL, data=payload, method="POST",
+        headers={"Authorization": f"Bearer {SMS_API_TOKEN}", "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:
+        if response.status < 200 or response.status >= 300:
+            raise RuntimeError(f"SMS provider returned HTTP {response.status}")
+
+
+@app.post("/internal/jobs/payment-reminders")
+def send_due_payment_reminders(x_job_secret: str | None = Header(default=None), db: Session = Depends(get_db)) -> dict:
+    if not REMINDER_JOB_SECRET or x_job_secret != REMINDER_JOB_SECRET:
+        raise HTTPException(status_code=401, detail="دسترسی این عملیات مجاز نیست.")
+    target_date = date.today() + __import__("datetime").timedelta(days=2)
+    due_orders = list(db.scalars(select(Order).where(
+        Order.due_date == target_date,
+        Order.reminder_sent_at.is_(None),
+        Order.payment_status.in_(["unpaid", "pending", "rejected"]),
+        Order.status != "cancelled",
+    )).all())
+    sent, failed = 0, 0
+    for order in due_orders:
+        message = f"{order.customer_name} عزیز، موعد پرداخت سفارش شماره {order.id} به مبلغ {order.total_amount:,.0f} تومان، دو روز دیگر ({target_date.isoformat()}) است. لطفاً برای پرداخت در موعد مقرر اقدام کنید."
+        try:
+            send_payment_reminder(order.phone, message)
+            order.reminder_sent_at = datetime.now(timezone.utc)
+            sent += 1
+        except Exception:
+            logger.exception("Payment reminder failed for order %s", order.id)
+            failed += 1
+    db.commit()
+    return {"target_date": target_date.isoformat(), "matched": len(due_orders), "sent": sent, "failed": failed}
 
 
 @app.get("/")
@@ -256,6 +334,7 @@ async def create_order(
     items: str = Form(),
     payment_method: str = Form(),
     payment_date: date | None = Form(default=None),
+    due_date: date | None = Form(default=None),
     receipt: UploadFile | None = File(default=None),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -270,6 +349,8 @@ async def create_order(
         raise HTTPException(status_code=422, detail="سبد خرید خالی است.")
     if payment_method in {"card_to_card", "pol", "sheba"} and receipt is None:
         raise HTTPException(status_code=400, detail="برای پرداخت بانکی، بارگذاری تصویر رسید الزامی است.")
+    if payment_method in {"escrow", "credit"} and due_date is None:
+        raise HTTPException(status_code=400, detail="تاریخ سررسید پرداخت را مشخص کنید.")
     if receipt and receipt.filename:
         if receipt.content_type not in ALLOWED_RECEIPT_TYPES:
             raise HTTPException(status_code=400, detail="فرمت رسید باید JPG، PNG یا WEBP باشد.")
@@ -288,12 +369,31 @@ async def create_order(
         if filename:
             (UPLOAD_DIR / filename).unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail="یک یا چند محصول موجود نیست.")
+    for item in order_items:
+        product = products[item.product_id]
+        if payment_method == "card_to_card" and (not product.bank_card_number or not product.bank_account_name):
+            raise HTTPException(status_code=400, detail=f"اطلاعات کارت بانکی فروشنده برای محصول «{product.title}» کامل نیست.")
+        if payment_method == "sheba" and (not product.bank_sheba or not product.bank_account_name):
+            raise HTTPException(status_code=400, detail=f"شماره شبای فروشنده برای محصول «{product.title}» ثبت نشده است.")
+        if payment_method == "pol" and (not product.bank_pol or not product.bank_account_name):
+            raise HTTPException(status_code=400, detail=f"اطلاعات انتقال پل فروشنده برای محصول «{product.title}» ثبت نشده است.")
     total = sum((products[item.product_id].price * item.quantity for item in order_items), Decimal("0"))
+    item_snapshots = []
+    for item in order_items:
+        product = products[item.product_id]
+        item_snapshots.append({
+            **item.model_dump(), "title": product.title, "unit_price": str(product.price),
+            "bank_account_name": product.bank_account_name,
+            "bank_card_number": product.bank_card_number,
+            "bank_sheba": product.bank_sheba, "bank_pol": product.bank_pol,
+        })
     order = Order(
         customer_name=customer_name, phone=phone, address=address,
-        items_json=json.dumps([item.model_dump() for item in order_items], ensure_ascii=False),
+        items_json=json.dumps(item_snapshots, ensure_ascii=False),
         total_amount=total, status="new", payment_method=payment_method,
-        payment_date=payment_date, receipt_path=filename,
+        payment_date=payment_date if payment_method in {"card_to_card", "pol", "sheba"} else None,
+        due_date=due_date if payment_method in {"escrow", "credit"} else None,
+        receipt_path=filename,
         payment_status="pending" if payment_method in {"card_to_card", "pol", "sheba"} else "unpaid",
     )
     db.add(order)
