@@ -5,9 +5,11 @@ from dotenv import load_dotenv
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Generator
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Boolean, DateTime, Integer, Numeric, String, Text, create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
@@ -102,6 +104,10 @@ class OrderCreate(BaseModel):
     items: list[OrderItem] = Field(min_length=1)
 
 
+class OrderStatusUpdate(BaseModel):
+    status: str = Field(pattern="^(new|processing|shipped|completed|cancelled)$")
+
+
 class OrderOut(BaseModel):
     id: int
     customer_name: str
@@ -173,6 +179,11 @@ def create_product(payload: ProductCreate, db: Session = Depends(get_db)) -> Pro
     return product
 
 
+@app.get("/api/v1/admin/products", response_model=list[ProductOut], dependencies=[Depends(require_admin)])
+def admin_list_products(db: Session = Depends(get_db)) -> list[Product]:
+    return list(db.scalars(select(Product).order_by(Product.id.desc())).all())
+
+
 @app.get("/api/v1/admin/orders", response_model=list[OrderOut], dependencies=[Depends(require_admin)])
 def list_orders(
     order_status: str | None = Query(default=None, alias="status"),
@@ -182,6 +193,17 @@ def list_orders(
     if order_status:
         stmt = stmt.where(Order.status == order_status)
     return list(db.scalars(stmt).all())
+
+
+@app.patch("/api/v1/admin/orders/{order_id}/status", response_model=OrderOut, dependencies=[Depends(require_admin)])
+def update_order_status(order_id: int, payload: OrderStatusUpdate, db: Session = Depends(get_db)) -> Order:
+    order = db.get(Order, order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="سفارش پیدا نشد.")
+    order.status = payload.status
+    db.commit()
+    db.refresh(order)
+    return order
 
 
 @app.post("/api/v1/orders", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
@@ -206,3 +228,9 @@ def create_order(payload: OrderCreate, db: Session = Depends(get_db)) -> Order:
     db.commit()
     db.refresh(order)
     return order
+
+
+# پنل مدیریت به‌صورت فایل استاتیک از همان سرور API ارائه می‌شود.
+ADMIN_DIR = Path(__file__).resolve().parents[2] / "admin"
+if ADMIN_DIR.exists():
+    app.mount("/admin", StaticFiles(directory=str(ADMIN_DIR), html=True), name="admin")
