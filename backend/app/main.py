@@ -132,7 +132,7 @@ with engine.begin() as connection:
         if column not in order_existing:
             connection.execute(text(f"ALTER TABLE orders ADD COLUMN {column} {sql_type}"))
 
-app = FastAPI(title="Digi Hamkar API", description="هسته پلتفرم فروشگاهی دیجی همکار", version="0.5.1")
+app = FastAPI(title="Digi Hamkar API", description="هسته پلتفرم فروشگاهی دیجی همکار", version="0.5.2")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS if "*" not in CORS_ORIGINS else ["*"],
@@ -265,6 +265,34 @@ def order_out(order: Order) -> dict:
     }
 
 
+
+
+
+
+def apply_order_status(order: Order, new_status: str, db: Session) -> None:
+    if order.status == new_status:
+        return
+    snapshots = json.loads(order.items_json or "[]")
+    quantities: dict[int, int] = {}
+    for item in snapshots:
+        pid = int(item["product_id"])
+        quantities[pid] = quantities.get(pid, 0) + int(item.get("quantity", 1))
+    products = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(list(quantities.keys())))).all()}
+    if order.status != "cancelled" and new_status == "cancelled":
+        for pid, qty in quantities.items():
+            product = products.get(pid)
+            if product and product.stock is not None:
+                product.stock += qty
+    elif order.status == "cancelled" and new_status != "cancelled":
+        for pid, qty in quantities.items():
+            product = products.get(pid)
+            if product and product.stock is not None and product.stock < qty:
+                raise HTTPException(status_code=409, detail=f"موجودی محصول «{product.title}» برای فعال‌سازی مجدد سفارش کافی نیست.")
+        for pid, qty in quantities.items():
+            product = products.get(pid)
+            if product and product.stock is not None:
+                product.stock -= qty
+    order.status = new_status
 
 def send_payment_reminder(phone: str, message: str) -> None:
     if not SMS_API_URL or not SMS_API_TOKEN:
@@ -466,7 +494,7 @@ def seller_update_order_status(order_id: int, payload: OrderStatusUpdate,
         raise HTTPException(status_code=403, detail="این سفارش متعلق به فروشگاه شما نیست.")
     if len(own_items) != len(all_items):
         raise HTTPException(status_code=409, detail="این سفارش چندفروشندگی است؛ تغییر وضعیت کلی آن از پنل فروشنده مجاز نیست.")
-    order.status = payload.status
+    apply_order_status(order, payload.status, db)
     db.commit()
     return {"id": order.id, "status": order.status}
 
@@ -502,7 +530,7 @@ def update_order_status(order_id: int, payload: OrderStatusUpdate, db: Session =
     order = db.get(Order, order_id)
     if not order:
         raise HTTPException(status_code=404, detail="سفارش پیدا نشد.")
-    order.status = payload.status
+    apply_order_status(order, payload.status, db)
     db.commit()
     db.refresh(order)
     return order_out(order)
