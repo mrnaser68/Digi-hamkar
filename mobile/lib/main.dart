@@ -3,6 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 const apiBaseUrl = String.fromEnvironment('API_BASE_URL', defaultValue: 'http://10.0.2.2:8000');
+const ink = Color(0xFF202127);
+const red = Color(0xFFE53935);
+const gold = Color(0xFFC9A85B);
+const page = Color(0xFFF5F6F8);
 
 void main() => runApp(const DigiHamkarApp());
 
@@ -14,10 +18,12 @@ class DigiHamkarApp extends StatelessWidget {
     title: 'دیجی همکار',
     theme: ThemeData(
       useMaterial3: true,
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: const Color(0xFF0B0B0D),
-      colorScheme: const ColorScheme.dark(primary: Color(0xFFD8B66A), secondary: Color(0xFFD8B66A), surface: Color(0xFF151518)),
-      appBarTheme: const AppBarTheme(backgroundColor: Color(0xFF101012), foregroundColor: Color(0xFFD8B66A)),
+      brightness: Brightness.light,
+      scaffoldBackgroundColor: page,
+      colorScheme: ColorScheme.fromSeed(seedColor: red, brightness: Brightness.light, surface: Colors.white),
+      appBarTheme: const AppBarTheme(backgroundColor: Colors.white, foregroundColor: ink, elevation: 0, centerTitle: false),
+      cardTheme: CardThemeData(color: Colors.white, elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15), side: const BorderSide(color: Color(0xFFECEEF1)))),
+      fontFamily: 'Roboto',
     ),
     home: const StoreHomePage(),
   );
@@ -46,6 +52,7 @@ class _StoreHomePageState extends State<StoreHomePage> {
   late Future<List<Product>> future;
   final Map<int, int> cart = {};
   String query = '';
+  String selectedCategory = 'همه';
   @override
   void initState() { super.initState(); future = loadProducts(); }
 
@@ -59,68 +66,118 @@ class _StoreHomePageState extends State<StoreHomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final gold = Theme.of(context).colorScheme.primary;
     return Scaffold(
       appBar: AppBar(
-        title: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('دیجی همکار', style: TextStyle(fontWeight: FontWeight.bold)),
-          Text('خریدی ساده، تجربه‌ای متفاوت', style: TextStyle(fontSize: 11, color: Colors.white60)),
+        title: const Row(children: [
+          Icon(Icons.shopping_bag_rounded, color: red, size: 27),
+          SizedBox(width: 8),
+          Text('دیجی همکار', style: TextStyle(color: ink, fontWeight: FontWeight.w900, fontSize: 20)),
+          SizedBox(width: 5),
+          Text('●', style: TextStyle(color: gold, fontSize: 12)),
         ]),
-        actions: [IconButton(onPressed: showCart, icon: Badge(isLabelVisible: cartCount > 0, label: Text('$cartCount'), child: const Icon(Icons.shopping_bag_outlined)))],
+        actions: [
+          IconButton(onPressed: () {}, icon: const Icon(Icons.person_outline_rounded)),
+          IconButton(onPressed: showCart, icon: Badge(isLabelVisible: cartCount > 0, label: Text('$cartCount'), child: const Icon(Icons.shopping_cart_outlined))),
+          const SizedBox(width: 6),
+        ],
       ),
       body: RefreshIndicator(
-        color: gold,
+        color: red,
         onRefresh: () async { setState(() => future = loadProducts()); await future; },
-        child: ListView(padding: const EdgeInsets.all(16), children: [
-          Container(
-            padding: const EdgeInsets.all(22),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(22),
-              gradient: const LinearGradient(colors: [Color(0xFF302719), Color(0xFF171513), Color(0xFF111114)]),
-              border: Border.all(color: const Color(0xFF66512D)),
+        child: ListView(padding: const EdgeInsets.fromLTRB(14, 8, 14, 24), children: [
+          TextField(
+            textDirection: TextDirection.rtl,
+            onChanged: (v) => setState(() => query = v.trim()),
+            decoration: InputDecoration(
+              hintText: 'جست‌وجو در بین کالاها...',
+              hintStyle: const TextStyle(fontSize: 13, color: Color(0xFF92959B)),
+              prefixIcon: const Icon(Icons.search, color: red),
+              filled: true, fillColor: Colors.white,
+              contentPadding: const EdgeInsets.symmetric(vertical: 14),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFFE7E9ED))),
+              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: const BorderSide(color: Color(0xFFE7E9ED))),
             ),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('انتخاب هوشمندانه، خرید مطمئن', style: TextStyle(color: gold, fontSize: 19, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
-              const Text('محصولات مورد نظرت را پیدا کن و آسان سفارش بده.', style: TextStyle(color: Colors.white70)),
-              const SizedBox(height: 16),
-              TextField(textDirection: TextDirection.rtl, onChanged: (v) => setState(() => query = v.trim()),
-                decoration: InputDecoration(hintText: 'جست‌وجوی محصولات...', prefixIcon: const Icon(Icons.search), filled: true, fillColor: const Color(0xFF0D0D0F), border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide.none))),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(19),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              gradient: const LinearGradient(begin: Alignment.topRight, end: Alignment.bottomLeft, colors: [Color(0xFF34343B), Color(0xFF17181D)]),
+            ),
+            child: Row(children: [
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('خرید هوشمند، انتخاب مطمئن', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 7),
+                const Text('تنوع کالا، قیمت مناسب و تجربه خرید آسان', style: TextStyle(color: Colors.white70, fontSize: 11)),
+                const SizedBox(height: 13),
+                Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7), decoration: BoxDecoration(color: red, borderRadius: BorderRadius.circular(8)), child: const Text('مشاهده پیشنهادها', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold))),
+              ])),
+              const SizedBox(width: 8),
+              const Icon(Icons.local_mall_outlined, color: gold, size: 64),
             ]),
           ),
-          const SizedBox(height: 22),
-          const Text('محصولات فروشگاه', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 20),
+          const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            Text('دسته‌بندی کالاها', style: TextStyle(color: ink, fontWeight: FontWeight.bold, fontSize: 16)),
+            Text('مشاهده همه', style: TextStyle(color: red, fontSize: 11)),
+          ]),
           const SizedBox(height: 12),
           FutureBuilder<List<Product>>(
             future: future,
             builder: (context, snap) {
-              if (snap.connectionState == ConnectionState.waiting) return const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator()));
-              if (snap.hasError) return Card(child: Padding(padding: const EdgeInsets.all(24), child: Column(children: [
-                const Icon(Icons.cloud_off_outlined, size: 38, color: Color(0xFFD8B66A)),
-                const SizedBox(height: 10), const Text('ارتباط با فروشگاه برقرار نیست'),
-                const SizedBox(height: 8), Text('پس از راه‌اندازی سرور محصولات نمایش داده می‌شوند. ${snap.error}', textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60)),
+              if (snap.connectionState == ConnectionState.waiting) return const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator(color: red)));
+              if (snap.hasError) return Card(child: Padding(padding: const EdgeInsets.all(22), child: Column(children: [
+                const Icon(Icons.cloud_off_outlined, size: 38, color: red),
+                const SizedBox(height: 10), const Text('ارتباط با فروشگاه برقرار نیست', style: TextStyle(color: ink, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8), Text('پس از راه‌اندازی سرور، محصولات اینجا نمایش داده می‌شوند. ${snap.error}', textAlign: TextAlign.center, style: const TextStyle(color: Colors.black54, fontSize: 11)),
                 TextButton(onPressed: () => setState(() => future = loadProducts()), child: const Text('تلاش دوباره')),
               ])));
-              final items = snap.data!.where((p) => p.title.contains(query) || p.category.contains(query)).toList();
-              if (items.isEmpty) return const Padding(padding: EdgeInsets.all(30), child: Center(child: Text('هنوز محصولی ثبت نشده است.')));
-              return GridView.builder(
-                shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), itemCount: items.length,
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 12, crossAxisSpacing: 12, childAspectRatio: .68),
-                itemBuilder: (context, i) {
-                  final p = items[i];
-                  return Card(clipBehavior: Clip.antiAlias, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    Expanded(child: p.imageUrl == null || p.imageUrl!.isEmpty
-                      ? const ColoredBox(color: Color(0xFF202024), child: Icon(Icons.image_outlined, size: 42, color: Colors.white30))
-                      : Image.network(p.imageUrl!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined))),
-                    Padding(padding: const EdgeInsets.fromLTRB(10, 10, 10, 3), child: Text(p.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
-                    Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: Text(p.category, style: const TextStyle(fontSize: 11, color: Colors.white54))),
-                    Padding(padding: const EdgeInsets.all(8), child: Row(children: [
-                      Expanded(child: Text('${p.price} تومان', style: TextStyle(color: gold, fontWeight: FontWeight.bold, fontSize: 12))),
-                      IconButton.filledTonal(onPressed: () { setState(() => cart.update(p.id, (v) => v + 1, ifAbsent: () => 1)); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${p.title} به سبد اضافه شد'))); }, icon: const Icon(Icons.add_shopping_cart, size: 18)),
-                    ])),
-                  ]));
-                },
-              );
+              final all = snap.data!;
+              final categories = ['همه', ...{for (final p in all) p.category}];
+              final items = all.where((p) => (p.title.contains(query) || p.category.contains(query)) && (selectedCategory == 'همه' || p.category == selectedCategory)).toList();
+              return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                SizedBox(height: 43, child: ListView.separated(
+                  scrollDirection: Axis.horizontal, itemCount: categories.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 7),
+                  itemBuilder: (context, i) {
+                    final c = categories[i]; final active = selectedCategory == c;
+                    return ChoiceChip(label: Text(c), selected: active, onSelected: (_) => setState(() => selectedCategory = c),
+                      selectedColor: const Color(0xFFFFE9E8), backgroundColor: Colors.white,
+                      side: BorderSide(color: active ? red : const Color(0xFFE5E7EB)),
+                      labelStyle: TextStyle(color: active ? red : ink, fontSize: 11, fontWeight: active ? FontWeight.bold : FontWeight.normal));
+                  },
+                )),
+                const SizedBox(height: 20),
+                Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                  const Text('پیشنهادهای فروشگاه', style: TextStyle(color: ink, fontWeight: FontWeight.bold, fontSize: 16)),
+                  Text('${items.length} کالا', style: const TextStyle(color: Colors.black45, fontSize: 11)),
+                ]),
+                const SizedBox(height: 12),
+                if (items.isEmpty) const Padding(padding: EdgeInsets.all(28), child: Center(child: Text('محصولی در این دسته پیدا نشد.', style: TextStyle(color: Colors.black54)))),
+                GridView.builder(
+                  shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), itemCount: items.length,
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 11, crossAxisSpacing: 11, childAspectRatio: .66),
+                  itemBuilder: (context, i) {
+                    final p = items[i];
+                    return Card(clipBehavior: Clip.antiAlias, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Expanded(child: Stack(fit: StackFit.expand, children: [
+                        p.imageUrl == null || p.imageUrl!.isEmpty
+                          ? const ColoredBox(color: Color(0xFFF1F2F4), child: Icon(Icons.image_outlined, size: 42, color: Colors.black26))
+                          : Image.network(p.imageUrl!, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const ColoredBox(color: Color(0xFFF1F2F4), child: Icon(Icons.broken_image_outlined, color: Colors.black26))),
+                        Positioned(top: 8, right: 8, child: Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4), decoration: BoxDecoration(color: const Color(0xFFFFEEEE), borderRadius: BorderRadius.circular(5)), child: const Text('ویژه', style: TextStyle(color: red, fontSize: 9, fontWeight: FontWeight.bold)))),
+                      ])),
+                      Padding(padding: const EdgeInsets.fromLTRB(9, 9, 9, 3), child: Text(p.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: ink, fontWeight: FontWeight.w600, fontSize: 12))),
+                      Padding(padding: const EdgeInsets.symmetric(horizontal: 9), child: Text(p.category, style: const TextStyle(fontSize: 10, color: Colors.black45))),
+                      Padding(padding: const EdgeInsets.fromLTRB(8, 5, 8, 7), child: Row(children: [
+                        Expanded(child: Text('${p.price} تومان', style: const TextStyle(color: ink, fontWeight: FontWeight.bold, fontSize: 11))),
+                        InkWell(onTap: () { setState(() => cart.update(p.id, (v) => v + 1, ifAbsent: () => 1)); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${p.title} به سبد اضافه شد'))); },
+                          borderRadius: BorderRadius.circular(8), child: Container(padding: const EdgeInsets.all(7), decoration: BoxDecoration(color: red, borderRadius: BorderRadius.circular(8)), child: const Icon(Icons.add_shopping_cart, color: Colors.white, size: 17))),
+                      ])),
+                    ]));
+                  },
+                ),
+              ]);
             },
           ),
         ]),
@@ -129,13 +186,13 @@ class _StoreHomePageState extends State<StoreHomePage> {
   }
 
   void showCart() {
-    showModalBottomSheet<void>(context: context, backgroundColor: const Color(0xFF151518), builder: (context) => SafeArea(
+    showModalBottomSheet<void>(context: context, backgroundColor: Colors.white, builder: (context) => SafeArea(
       child: Padding(padding: const EdgeInsets.all(22), child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text('سبد خرید', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+        const Text('سبد خرید', style: TextStyle(color: ink, fontSize: 19, fontWeight: FontWeight.bold)),
         const SizedBox(height: 14),
-        Text(cart.isEmpty ? 'سبد خرید شما خالی است.' : '${cart.length} نوع محصول · $cartCount عدد'),
+        Text(cart.isEmpty ? 'سبد خرید شما خالی است.' : '${cart.length} نوع محصول · $cartCount عدد', style: const TextStyle(color: ink)),
         const SizedBox(height: 12),
-        const Text('ثبت سفارش و پرداخت آنلاین در مرحله بعد تکمیل می‌شود.', style: TextStyle(color: Colors.white60, fontSize: 12)),
+        const Text('ثبت سفارش و پرداخت آنلاین در مرحله بعد تکمیل می‌شود.', style: TextStyle(color: Colors.black54, fontSize: 12)),
       ])),
     ));
   }
