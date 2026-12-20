@@ -6,7 +6,7 @@ import uuid
 import logging
 import urllib.request
 import urllib.error
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Generator
@@ -218,7 +218,7 @@ def send_payment_reminder(phone: str, message: str) -> None:
 def send_due_payment_reminders(x_job_secret: str | None = Header(default=None), db: Session = Depends(get_db)) -> dict:
     if not REMINDER_JOB_SECRET or x_job_secret != REMINDER_JOB_SECRET:
         raise HTTPException(status_code=401, detail="دسترسی این عملیات مجاز نیست.")
-    target_date = date.today() + __import__("datetime").timedelta(days=2)
+    target_date = date.today() + timedelta(days=2)
     due_orders = list(db.scalars(select(Order).where(
         Order.due_date == target_date,
         Order.reminder_sent_at.is_(None),
