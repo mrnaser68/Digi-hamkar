@@ -45,9 +45,17 @@ class _StoreHomePageState extends State<StoreHomePage> {
   void initState() { super.initState(); future = loadProducts(); }
 
   Future<List<Product>> loadProducts() async {
-    final r = await http.get(Uri.parse('$apiBaseUrl/api/v1/products')).timeout(const Duration(seconds: 15));
-    if (r.statusCode != 200) throw Exception('خطای دریافت محصولات: ' + r.statusCode.toString());
-    return (jsonDecode(r.body) as List).map((e) => Product.fromJson(e as Map<String, dynamic>)).toList();
+    // Render free instances can take longer to answer after idle periods.
+    // Give the API enough time instead of failing after 15 seconds.
+    final response = await http
+        .get(Uri.parse('$apiBaseUrl/api/v1/products'))
+        .timeout(const Duration(seconds: 45));
+    if (response.statusCode != 200) {
+      throw Exception('خطای دریافت محصولات: ' + response.statusCode.toString());
+    }
+    return (jsonDecode(response.body) as List)
+        .map((e) => Product.fromJson(e as Map<String, dynamic>))
+        .toList();
   }
 
   int get cartCount => cart.values.fold(0, (a, b) => a + b);
