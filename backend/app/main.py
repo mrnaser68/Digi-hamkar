@@ -525,3 +525,6 @@ async def create_order(
 ADMIN_DIR = Path(__file__).resolve().parents[2] / "admin"
 if ADMIN_DIR.exists():
     app.mount("/admin", StaticFiles(directory=str(ADMIN_DIR), html=True), name="admin")
+SELLER_DIR = Path(__file__).resolve().parents[2] / "seller"
+if SELLER_DIR.exists():
+    app.mount("/seller", StaticFiles(directory=str(SELLER_DIR), html=True), name="seller")
