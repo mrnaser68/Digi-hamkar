@@ -55,6 +55,7 @@ class Seller(Base):
     email: Mapped[str | None] = mapped_column(String(180), nullable=True)
     api_key_hash: Mapped[str] = mapped_column(String(64), unique=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    commission_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("10.00"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
@@ -68,6 +69,7 @@ class Product(Base):
     image_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     category: Mapped[str] = mapped_column(String(100), default="عمومی")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    stock: Mapped[int] = mapped_column(Integer, default=0)
     bank_account_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     bank_card_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
     bank_sheba: Mapped[str | None] = mapped_column(String(34), nullable=True)
@@ -111,6 +113,11 @@ with engine.begin() as connection:
     product_existing = {column["name"] for column in inspect(engine).get_columns("products")}
     if "seller_id" not in product_existing:
         connection.execute(text("ALTER TABLE products ADD COLUMN seller_id INTEGER"))
+    if "stock" not in product_existing:
+        connection.execute(text("ALTER TABLE products ADD COLUMN stock INTEGER NOT NULL DEFAULT 0"))
+    seller_existing = {column["name"] for column in inspect(engine).get_columns("sellers")}
+    if "commission_rate" not in seller_existing:
+        connection.execute(text("ALTER TABLE sellers ADD COLUMN commission_rate NUMERIC(5, 2) NOT NULL DEFAULT 10.00"))
     product_additions = {
         "bank_account_name": "VARCHAR(160)",
         "bank_card_number": "VARCHAR(32)",
@@ -125,7 +132,7 @@ with engine.begin() as connection:
         if column not in order_existing:
             connection.execute(text(f"ALTER TABLE orders ADD COLUMN {column} {sql_type}"))
 
-app = FastAPI(title="Digi Hamkar API", description="هسته پلتفرم فروشگاهی دیجی همکار", version="0.4.0")
+app = FastAPI(title="Digi Hamkar API", description="هسته پلتفرم فروشگاهی دیجی همکار", version="0.5.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS if "*" not in CORS_ORIGINS else ["*"],
@@ -139,6 +146,26 @@ class SellerCreate(BaseModel):
     name: str = Field(min_length=2, max_length=160)
     phone: str = Field(min_length=8, max_length=30)
     email: str | None = None
+    commission_rate: Decimal = Field(default=Decimal("10.00"), ge=0, le=100)
+
+
+class SellerUpdate(BaseModel):
+    is_active: bool | None = None
+    commission_rate: Decimal | None = Field(default=None, ge=0, le=100)
+
+
+class ProductUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=180)
+    description: str | None = None
+    price: Decimal | None = Field(default=None, gt=0)
+    image_url: str | None = None
+    category: str | None = None
+    is_active: bool | None = None
+    stock: int | None = Field(default=None, ge=0)
+    bank_account_name: str | None = None
+    bank_card_number: str | None = None
+    bank_sheba: str | None = None
+    bank_pol: str | None = None
 
 
 class ProductCreate(BaseModel):
@@ -152,6 +179,7 @@ class ProductCreate(BaseModel):
     bank_sheba: str | None = None
     bank_pol: str | None = None
     seller_id: int | None = None
+    stock: int = Field(default=0, ge=0)
 
 
 class ProductOut(BaseModel):
@@ -164,6 +192,7 @@ class ProductOut(BaseModel):
     image_url: str | None
     category: str
     is_active: bool
+    stock: int = 0
     bank_account_name: str | None = None
     bank_card_number: str | None = None
     bank_sheba: str | None = None
@@ -316,7 +345,7 @@ def create_seller(payload: SellerCreate, db: Session = Depends(get_db)) -> dict:
     db.commit()
     db.refresh(seller)
     return {"seller": {"id": seller.id, "name": seller.name, "phone": seller.phone,
-                       "email": seller.email, "is_active": seller.is_active, "created_at": seller.created_at},
+                       "email": seller.email, "is_active": seller.is_active, "commission_rate": seller.commission_rate, "created_at": seller.created_at},
             "api_key": raw_key, "warning": "این کلید فقط همین یک‌بار نمایش داده می‌شود؛ آن را محرمانه نگه دارید."}
 
 
@@ -327,18 +356,51 @@ def admin_list_sellers(db: Session = Depends(get_db)) -> list[dict]:
     for seller in sellers:
         count = len(list(db.scalars(select(Product.id).where(Product.seller_id == seller.id)).all()))
         result.append({"id": seller.id, "name": seller.name, "phone": seller.phone,
-                       "email": seller.email, "is_active": seller.is_active, "product_count": count})
+                       "email": seller.email, "is_active": seller.is_active, "commission_rate": seller.commission_rate, "product_count": count})
     return result
+
+
+@app.patch("/api/v1/admin/sellers/{seller_id}", dependencies=[Depends(require_admin)])
+def update_seller(seller_id: int, payload: SellerUpdate, db: Session = Depends(get_db)) -> dict:
+    seller = db.get(Seller, seller_id)
+    if not seller:
+        raise HTTPException(status_code=404, detail="فروشنده پیدا نشد.")
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(seller, key, value)
+    db.commit()
+    return {"id": seller.id, "is_active": seller.is_active, "commission_rate": seller.commission_rate}
 
 
 @app.get("/api/v1/seller/me")
 def seller_me(seller: Seller = Depends(require_seller)) -> dict:
-    return {"id": seller.id, "name": seller.name, "phone": seller.phone, "email": seller.email}
+    return {"id": seller.id, "name": seller.name, "phone": seller.phone, "email": seller.email, "commission_rate": seller.commission_rate}
 
 
 @app.get("/api/v1/seller/products", response_model=list[ProductOut])
 def seller_products(seller: Seller = Depends(require_seller), db: Session = Depends(get_db)) -> list[Product]:
     return list(db.scalars(select(Product).where(Product.seller_id == seller.id).order_by(Product.id.desc())).all())
+
+
+@app.patch("/api/v1/seller/products/{product_id}", response_model=ProductOut)
+def seller_update_product(product_id: int, payload: ProductUpdate, seller: Seller = Depends(require_seller), db: Session = Depends(get_db)) -> Product:
+    product = db.get(Product, product_id)
+    if not product or product.seller_id != seller.id:
+        raise HTTPException(status_code=404, detail="محصول پیدا نشد.")
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(product, key, value)
+    db.commit()
+    db.refresh(product)
+    return product
+
+
+@app.delete("/api/v1/seller/products/{product_id}")
+def seller_delete_product(product_id: int, seller: Seller = Depends(require_seller), db: Session = Depends(get_db)) -> dict:
+    product = db.get(Product, product_id)
+    if not product or product.seller_id != seller.id:
+        raise HTTPException(status_code=404, detail="محصول پیدا نشد.")
+    product.is_active = False
+    db.commit()
+    return {"id": product.id, "is_active": False, "message": "محصول غیرفعال شد."}
 
 
 @app.post("/api/v1/seller/products", response_model=ProductOut)
@@ -350,6 +412,29 @@ def seller_create_product(payload: ProductCreate, seller: Seller = Depends(requi
     db.commit()
     db.refresh(product)
     return product
+
+
+@app.get("/api/v1/seller/reports")
+def seller_reports(seller: Seller = Depends(require_seller), db: Session = Depends(get_db)) -> dict:
+    gross = Decimal("0")
+    commission = Decimal("0")
+    completed_orders = 0
+    paid_orders = 0
+    for order in db.scalars(select(Order).order_by(Order.id.desc())).all():
+        all_items = json.loads(order.items_json or "[]")
+        own_items = [item for item in all_items if item.get("seller_id") == seller.id]
+        if not own_items:
+            continue
+        amount = sum((Decimal(str(item.get("unit_price", "0"))) * int(item.get("quantity", 1)) for item in own_items), Decimal("0"))
+        if order.status == "completed":
+            completed_orders += 1
+            gross += amount
+            commission += (amount * Decimal(str(seller.commission_rate)) / Decimal("100"))
+        if order.payment_status == "verified":
+            paid_orders += 1
+    return {"commission_rate": seller.commission_rate, "completed_orders": completed_orders,
+            "paid_orders": paid_orders, "gross_completed_sales": gross,
+            "platform_commission": commission, "seller_net": gross - commission}
 
 
 @app.get("/api/v1/seller/orders")
