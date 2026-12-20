@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>پنل فروشنده | دیجی همکار</title>
+<style>
+:root{--bg:#f4f5f7;--white:#fff;--line:#e5e7eb;--gold:#c7a45a;--red:#e53935;--text:#24252a;--muted:#777}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:Tahoma,Arial,sans-serif}header{background:#fff;border-bottom:1px solid var(--line);padding:20px 5%;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}h1{font-size:20px;color:var(--gold);margin:0}.wrap{max-width:1100px;margin:26px auto;padding:0 16px}.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px;margin-bottom:18px}.card h2{font-size:16px;color:var(--gold);margin:0 0 16px}.row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}.field{display:flex;flex-direction:column;gap:7px;flex:1;min-width:170px}label{font-size:12px;color:var(--muted)}input,textarea{width:100%;padding:11px;border:1px solid #dfe2e7;border-radius:9px;font:inherit}button{border:0;border-radius:9px;padding:11px 16px;background:var(--gold);font:inherit;font-weight:bold;cursor:pointer}button.gray{background:#edf0f3}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.formgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.wide{grid-column:1/-1}.table{overflow:auto}table{width:100%;border-collapse:collapse;min-width:650px}th,td{text-align:right;padding:12px;border-bottom:1px solid var(--line);font-size:13px}.muted{color:var(--muted);font-size:12px}.notice{font-size:12px;margin-top:12px;min-height:18px}.error{color:#d32f2f}.ok{color:#16834b}.pill{display:inline-block;background:#fff3d6;border-radius:18px;padding:5px 9px;font-size:11px}.hidden{display:none!important}.order{border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px 0}.order h3{font-size:14px;margin:0 0 8px}.order p{font-size:12px;color:#666;line-height:2;margin:4px 0}.order select{padding:9px;border:1px solid var(--line);border-radius:8px;font:inherit}@media(max-width:700px){.grid{grid-template-columns:1fr}.formgrid{grid-template-columns:1fr}.wide{grid-column:auto}}
+</style></head><body>
+<header><div><h1>دیجی همکار | پنل فروشنده</h1><div class="muted" id="sellerName">مدیریت محصولات و سفارش‌های فروشگاه شما</div></div><button class="gray" onclick="logout()">خروج</button></header>
+<main class="wrap">
+<section class="card" id="loginCard"><h2>ورود فروشنده</h2><div class="row"><div class="field"><label>کلید اختصاصی فروشنده</label><input id="apiKey" type="password" placeholder="کلید دریافتی از مدیر فروشگاه"></div><button onclick="login()">ورود به پنل</button></div><div class="notice" id="loginMsg">کلید اختصاصی را از مدیر دیجی همکار دریافت کنید.</div></section>
+<div id="app" class="hidden">
+<section class="grid">
+<div class="card"><h2>ثبت محصول جدید</h2><form id="productForm" class="formgrid">
+<div class="field wide"><label>نام محصول</label><input name="title" required minlength="2"></div>
+<div class="field"><label>قیمت (تومان)</label><input name="price" type="number" min="1" required></div>
+<div class="field"><label>دسته‌بندی</label><input name="category" value="عمومی"></div>
+<div class="field wide"><label>لینک تصویر محصول</label><input name="image_url" type="url" placeholder="https://..."></div>
+<div class="field wide"><label>توضیحات</label><textarea name="description" rows="3"></textarea></div>
+<div class="field"><label>نام صاحب حساب</label><input name="bank_account_name"></div>
+<div class="field"><label>شماره کارت</label><input name="bank_card_number" inputmode="numeric"></div>
+<div class="field"><label>شماره شبا</label><input name="bank_sheba" placeholder="IR..."></div>
+<div class="field wide"><label>اطلاعات انتقال پل</label><input name="bank_pol"></div>
+<div class="wide"><button type="submit">ثبت محصول</button></div></form><div class="notice" id="productMsg"></div></div>
+<div class="card"><h2>محصولات فروشگاه من</h2><div class="table"><table><thead><tr><th>شناسه</th><th>محصول</th><th>قیمت</th><th>دسته‌بندی</th></tr></thead><tbody id="products"><tr><td colspan="4">برای مشاهده وارد شوید.</td></tr></tbody></table></div></div>
+</section>
+<section class="card"><h2>سفارش‌های فروشگاه من</h2><div id="orders" class="muted">سفارشی وجود ندارد.</div></section>
+</div></main>
+<script>
+const $=id=>document.getElementById(id);let key=localStorage.getItem("dh_seller_key")||"";const base=()=>location.origin;const headers=()=>({"Content-Type":"application/json","X-Seller-API-Key":key});
+async function req(path,opt={}){let r=await fetch(base()+path,{...opt,headers:{...headers(),...(opt.headers||{})}});let d;try{d=await r.json()}catch(e){d={}}if(!r.ok)throw Error(d.detail||"خطا در ارتباط با سرور");return d}
+function note(id,t,kind=""){ $(id).textContent=t;$(id).className="notice "+kind}
+async function login(){key=$("apiKey").value.trim();try{let me=await req("/api/v1/seller/me");localStorage.setItem("dh_seller_key",key);$("sellerName").textContent="خوش آمدید، "+me.name;$("loginCard").classList.add("hidden");$("app").classList.remove("hidden");await load()}catch(e){note("loginMsg",e.message,"error")}}
+function logout(){localStorage.removeItem("dh_seller_key");key="";location.reload()}
+async function load(){try{let [p,o]=await Promise.all([req("/api/v1/seller/products"),req("/api/v1/seller/orders")]);$("products").innerHTML=p.length?p.map(x=>"<tr><td>#"+x.id+"</td><td>"+safe(x.title)+"</td><td>"+Number(x.price).toLocaleString("fa-IR")+"</td><td>"+safe(x.category)+"</td></tr>").join(""):'<tr><td colspan="4">هنوز محصولی ثبت نکرده‌اید.</td></tr>';renderOrders(o)}catch(e){note("loginMsg",e.message,"error")}}
+function safe(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+const statusFa={new:"جدید",processing:"در حال آماده‌سازی",shipped:"ارسال‌شده",completed:"تکمیل‌شده",cancelled:"لغوشده"};
+function renderOrders(items){$("orders").innerHTML=items.length?items.map(o=>{let lines=o.items.map(i=>safe(i.title)+" × "+i.quantity).join("، ");let opts=Object.entries(statusFa).map(([k,v])=>"<option value='"+k+"' "+(o.status===k?"selected":"")+">"+v+"</option>").join("");return "<article class='order'><h3>سفارش #"+o.id+" <span class='pill'>"+(o.is_shared_order?"سفارش چندفروشندگی":"سفارش فروشگاه شما")+"</span></h3><p>مشتری: "+safe(o.customer_name)+" | تماس: "+safe(o.phone)+"</p><p>نشانی تحویل: "+safe(o.address)+"</p><p>محصولات شما: "+lines+"</p><p>سهم محصولات شما: "+Number(o.seller_total).toLocaleString("fa-IR")+" تومان</p><p>وضعیت پرداخت: "+safe(o.payment_status)+" | سررسید: "+safe(o.due_date||"—")+"</p><label>وضعیت سفارش: <select "+(o.is_shared_order?"disabled":"")+" onchange='changeStatus("+o.id+",this.value)'>"+opts+"</select></label>"+(o.is_shared_order?"<p class='muted'>به دلیل وجود محصولات فروشندگان دیگر، تغییر وضعیت کلی این سفارش از این پنل غیرفعال است.</p>":"")+"</article>"}).join(""):"<p>هنوز سفارشی برای محصولات شما ثبت نشده است.</p>"}
+$("productForm").addEventListener("submit",async e=>{e.preventDefault();let d=Object.fromEntries(new FormData(e.target));d.price=Number(d.price);["image_url","bank_account_name","bank_card_number","bank_sheba","bank_pol"].forEach(k=>{if(!d[k])d[k]=null});try{await req("/api/v1/seller/products",{method:"POST",body:JSON.stringify(d)});e.target.reset();note("productMsg","محصول با موفقیت ثبت شد.","ok");await load()}catch(err){note("productMsg",err.message,"error")}});
+async function changeStatus(id,value){try{await req("/api/v1/seller/orders/"+id+"/status",{method:"PATCH",body:JSON.stringify({status:value})});await load()}catch(e){alert(e.message);await load()}}
+if(key){$("apiKey").value=key;login()}
+</script></body></html>
