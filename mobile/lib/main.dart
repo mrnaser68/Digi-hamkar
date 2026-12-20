@@ -45,15 +45,19 @@ class _StoreHomePageState extends State<StoreHomePage> {
   void initState() { super.initState(); future = loadProducts(); }
 
   Future<List<Product>> loadProducts() async {
-    // Render free instances can take longer to answer after idle periods.
-    // Give the API enough time instead of failing after 15 seconds.
+    // Render free web services may need around a minute to wake after idle.
+    // Keep the request alive long enough for that cold start to finish.
     final response = await http
         .get(Uri.parse('$apiBaseUrl/api/v1/products'))
-        .timeout(const Duration(seconds: 45));
+        .timeout(const Duration(seconds: 90));
     if (response.statusCode != 200) {
       throw Exception('خطای دریافت محصولات: ' + response.statusCode.toString());
     }
-    return (jsonDecode(response.body) as List)
+    final decoded = jsonDecode(response.body);
+    if (decoded is! List) {
+      throw Exception('پاسخ سرور برای فهرست محصولات معتبر نیست.');
+    }
+    return decoded
         .map((e) => Product.fromJson(e as Map<String, dynamic>))
         .toList();
   }
