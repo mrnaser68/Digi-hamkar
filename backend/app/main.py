@@ -95,6 +95,22 @@ class Order(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
+class SellerOrder(Base):
+    __tablename__ = "seller_orders"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    order_id: Mapped[int] = mapped_column(Integer, index=True)
+    seller_id: Mapped[int] = mapped_column(Integer, index=True)
+    items_json: Mapped[str] = mapped_column(Text)
+    subtotal: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    commission_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2))
+    platform_commission: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    seller_net: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    status: Mapped[str] = mapped_column(String(30), default="new", index=True)
+    settlement_status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    settlement_paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
 Base.metadata.create_all(bind=engine)
 
 # Add new columns safely for databases created by earlier MVP versions.
@@ -132,7 +148,7 @@ with engine.begin() as connection:
         if column not in order_existing:
             connection.execute(text(f"ALTER TABLE orders ADD COLUMN {column} {sql_type}"))
 
-app = FastAPI(title="Digi Hamkar API", description="هسته پلتفرم فروشگاهی دیجی همکار", version="0.5.3")
+app = FastAPI(title="Digi Hamkar API", description="هسته پلتفرم فروشگاهی دیجی همکار", version="0.6.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS if "*" not in CORS_ORIGINS else ["*"],
@@ -210,6 +226,10 @@ class OrderStatusUpdate(BaseModel):
 
 class PaymentStatusUpdate(BaseModel):
     payment_status: str = Field(pattern="^(pending|verified|rejected|unpaid)$")
+
+
+class SellerSettlementUpdate(BaseModel):
+    settlement_status: str = Field(pattern="^(pending|paid)$")
 
 
 class OrderOut(BaseModel):
@@ -453,59 +473,89 @@ def seller_create_product(payload: ProductCreate, seller: Seller = Depends(requi
 
 @app.get("/api/v1/seller/reports")
 def seller_reports(seller: Seller = Depends(require_seller), db: Session = Depends(get_db)) -> dict:
-    gross = Decimal("0")
-    commission = Decimal("0")
-    completed_orders = 0
-    paid_orders = 0
-    for order in db.scalars(select(Order).order_by(Order.id.desc())).all():
-        all_items = json.loads(order.items_json or "[]")
-        own_items = [item for item in all_items if item.get("seller_id") == seller.id]
-        if not own_items:
-            continue
-        amount = sum((Decimal(str(item.get("unit_price", "0"))) * int(item.get("quantity", 1)) for item in own_items), Decimal("0"))
-        if order.status == "completed":
-            completed_orders += 1
-            gross += amount
-            commission += (amount * Decimal(str(seller.commission_rate)) / Decimal("100"))
-        if order.payment_status == "verified":
-            paid_orders += 1
-    return {"commission_rate": seller.commission_rate, "completed_orders": completed_orders,
-            "paid_orders": paid_orders, "gross_completed_sales": gross,
-            "platform_commission": commission, "seller_net": gross - commission}
+    seller_orders = list(db.scalars(select(SellerOrder).where(SellerOrder.seller_id == seller.id)).all())
+    completed = [so for so in seller_orders if so.status == "completed"]
+    paid = [so for so in seller_orders if (db.get(Order, so.order_id) and db.get(Order, so.order_id).payment_status == "verified")]
+    def total(rows: list[SellerOrder], field: str) -> Decimal:
+        return sum((Decimal(str(getattr(row, field))) for row in rows), Decimal("0"))
+    paid_net = total(paid, "seller_net")
+    settled_net = total([row for row in paid if row.settlement_status == "paid"], "seller_net")
+    return {
+        "commission_rate_current": seller.commission_rate,
+        "completed_orders": len(completed),
+        "completed_sales_unpaid_or_unverified": total([row for row in completed if row not in paid], "subtotal"),
+        "paid_orders": len(paid),
+        "paid_gross_sales": total(paid, "subtotal"),
+        "paid_platform_commission": total(paid, "platform_commission"),
+        "paid_seller_net": paid_net,
+        "settled_amount": settled_net,
+        "unsettled_payable": paid_net - settled_net,
+    }
 
 
 @app.get("/api/v1/seller/orders")
 def seller_orders(seller: Seller = Depends(require_seller), db: Session = Depends(get_db)) -> list[dict]:
     result = []
-    for order in db.scalars(select(Order).order_by(Order.id.desc())).all():
-        all_items = json.loads(order.items_json or "[]")
-        own_items = [item for item in all_items if item.get("seller_id") == seller.id]
-        if not own_items:
+    rows = list(db.scalars(select(SellerOrder).where(SellerOrder.seller_id == seller.id).order_by(SellerOrder.id.desc())).all())
+    for row in rows:
+        order = db.get(Order, row.order_id)
+        if not order:
             continue
-        subtotal = sum((Decimal(str(item.get("unit_price", "0"))) * int(item.get("quantity", 1)) for item in own_items), Decimal("0"))
-        result.append({"id": order.id, "customer_name": order.customer_name, "phone": order.phone,
-                       "address": order.address, "items": own_items, "seller_total": subtotal,
-                       "is_shared_order": len(own_items) != len(all_items), "status": order.status,
-                       "payment_method": order.payment_method, "payment_status": order.payment_status,
-                       "due_date": order.due_date, "created_at": order.created_at})
+        result.append({
+            "id": row.id, "order_id": order.id, "customer_name": order.customer_name,
+            "phone": order.phone, "address": order.address,
+            "items": json.loads(row.items_json or "[]"), "seller_total": row.subtotal,
+            "commission_rate": row.commission_rate, "platform_commission": row.platform_commission,
+            "seller_net": row.seller_net, "status": row.status,
+            "payment_method": order.payment_method, "payment_status": order.payment_status,
+            "due_date": order.due_date, "settlement_status": row.settlement_status,
+            "created_at": row.created_at,
+        })
     return result
 
 
-@app.patch("/api/v1/seller/orders/{order_id}/status")
-def seller_update_order_status(order_id: int, payload: OrderStatusUpdate,
+@app.patch("/api/v1/seller/orders/{seller_order_id}/status")
+def seller_update_order_status(seller_order_id: int, payload: OrderStatusUpdate,
                                seller: Seller = Depends(require_seller), db: Session = Depends(get_db)) -> dict:
-    order = db.get(Order, order_id)
-    if not order:
-        raise HTTPException(status_code=404, detail="سفارش پیدا نشد.")
-    all_items = json.loads(order.items_json or "[]")
-    own_items = [item for item in all_items if item.get("seller_id") == seller.id]
-    if not own_items:
-        raise HTTPException(status_code=403, detail="این سفارش متعلق به فروشگاه شما نیست.")
-    if len(own_items) != len(all_items):
-        raise HTTPException(status_code=409, detail="این سفارش چندفروشندگی است؛ تغییر وضعیت کلی آن از پنل فروشنده مجاز نیست.")
-    apply_order_status(order, payload.status, db)
+    row = db.get(SellerOrder, seller_order_id)
+    if not row or row.seller_id != seller.id:
+        raise HTTPException(status_code=404, detail="سفارش فروشنده پیدا نشد.")
+    if row.status == "cancelled" and payload.status != "cancelled":
+        raise HTTPException(status_code=409, detail="فعال‌سازی مجدد سفارش لغوشده باید از پنل مدیریت انجام شود.")
+    row.status = payload.status
     db.commit()
-    return {"id": order.id, "status": order.status}
+    return {"id": row.id, "order_id": row.order_id, "status": row.status}
+
+
+@app.get("/api/v1/admin/seller-orders", dependencies=[Depends(require_admin)])
+def admin_seller_orders(db: Session = Depends(get_db)) -> list[dict]:
+    result = []
+    for row in db.scalars(select(SellerOrder).order_by(SellerOrder.id.desc())).all():
+        order, seller = db.get(Order, row.order_id), db.get(Seller, row.seller_id)
+        result.append({
+            "id": row.id, "order_id": row.order_id, "seller_id": row.seller_id,
+            "seller_name": seller.name if seller else None, "seller_phone": seller.phone if seller else None,
+            "subtotal": row.subtotal, "commission_rate": row.commission_rate,
+            "platform_commission": row.platform_commission, "seller_net": row.seller_net,
+            "status": row.status, "payment_status": order.payment_status if order else None,
+            "settlement_status": row.settlement_status, "settlement_paid_at": row.settlement_paid_at,
+        })
+    return result
+
+
+@app.patch("/api/v1/admin/seller-orders/{seller_order_id}/settlement", dependencies=[Depends(require_admin)])
+def admin_update_seller_settlement(seller_order_id: int, payload: SellerSettlementUpdate,
+                                   db: Session = Depends(get_db)) -> dict:
+    row = db.get(SellerOrder, seller_order_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="سفارش فروشنده پیدا نشد.")
+    order = db.get(Order, row.order_id)
+    if payload.settlement_status == "paid" and (not order or order.payment_status != "verified"):
+        raise HTTPException(status_code=409, detail="تسویه فقط پس از تأیید پرداخت مشتری مجاز است.")
+    row.settlement_status = payload.settlement_status
+    row.settlement_paid_at = datetime.now(timezone.utc) if payload.settlement_status == "paid" else None
+    db.commit()
+    return {"id": row.id, "settlement_status": row.settlement_status, "settlement_paid_at": row.settlement_paid_at}
 
 
 @app.post("/api/v1/admin/products", response_model=ProductOut, dependencies=[Depends(require_admin)])
@@ -653,8 +703,29 @@ async def create_order(
     db.commit()
     db.refresh(order)
 
+    # Freeze each seller's items, commission rate and net amount at order time.
+    grouped_items: dict[int, list[dict]] = {}
+    for snapshot in item_snapshots:
+        if snapshot.get("seller_id") is not None:
+            grouped_items.setdefault(int(snapshot["seller_id"]), []).append(snapshot)
+    for seller_id, seller_items in grouped_items.items():
+        seller = db.get(Seller, seller_id)
+        if not seller:
+            continue
+        subtotal = sum((Decimal(str(item["unit_price"])) * int(item["quantity"]) for item in seller_items), Decimal("0"))
+        rate = Decimal(str(seller.commission_rate))
+        commission_amount = (subtotal * rate / Decimal("100")).quantize(Decimal("0.01"))
+        db.add(SellerOrder(
+            order_id=order.id, seller_id=seller_id,
+            items_json=json.dumps(seller_items, ensure_ascii=False),
+            subtotal=subtotal, commission_rate=rate,
+            platform_commission=commission_amount, seller_net=subtotal - commission_amount,
+            status="new", settlement_status="pending",
+        ))
+    db.commit()
+
     # Notify each distinct seller represented in this order exactly once.
-    seller_ids = sorted({int(item["seller_id"]) for item in item_snapshots if item.get("seller_id") is not None})
+    seller_ids = sorted(grouped_items.keys())
     sms_sent = 0
     sms_failed = 0
     for seller_id in seller_ids:
