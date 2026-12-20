@@ -132,7 +132,7 @@ with engine.begin() as connection:
         if column not in order_existing:
             connection.execute(text(f"ALTER TABLE orders ADD COLUMN {column} {sql_type}"))
 
-app = FastAPI(title="Digi Hamkar API", description="هسته پلتفرم فروشگاهی دیجی همکار", version="0.5.2")
+app = FastAPI(title="Digi Hamkar API", description="هسته پلتفرم فروشگاهی دیجی همکار", version="0.5.3")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS if "*" not in CORS_ORIGINS else ["*"],
@@ -305,6 +305,15 @@ def send_payment_reminder(phone: str, message: str) -> None:
     with urllib.request.urlopen(request, timeout=20) as response:
         if response.status < 200 or response.status >= 300:
             raise RuntimeError(f"SMS provider returned HTTP {response.status}")
+
+
+def send_seller_order_notification(seller: Seller, order_id: int) -> None:
+    message = (
+        f"فروشنده گرامی {seller.name}، یک سفارش جدید با کد سفارش {order_id} "
+        "برای محصولات شما در پنل فروشنده دیجی همکار ثبت شده است. "
+        "لطفاً برای مشاهده جزئیات و پیگیری، وارد پنل فروشنده شوید."
+    )
+    send_payment_reminder(seller.phone, message)
 
 
 @app.post("/internal/jobs/payment-reminders")
@@ -643,7 +652,27 @@ async def create_order(
     db.add(order)
     db.commit()
     db.refresh(order)
-    return order_out(order)
+
+    # Notify each distinct seller represented in this order exactly once.
+    seller_ids = sorted({int(item["seller_id"]) for item in item_snapshots if item.get("seller_id") is not None})
+    sms_sent = 0
+    sms_failed = 0
+    for seller_id in seller_ids:
+        seller = db.get(Seller, seller_id)
+        if not seller or not seller.phone:
+            continue
+        try:
+            send_seller_order_notification(seller, order.id)
+            sms_sent += 1
+        except Exception:
+            # SMS delivery must never roll back or hide a successfully-created order.
+            logger.exception("New-order SMS failed for seller %s, order %s", seller_id, order.id)
+            sms_failed += 1
+
+    response = order_out(order)
+    response["seller_notifications_sent"] = sms_sent
+    response["seller_notifications_failed"] = sms_failed
+    return response
 
 
 ADMIN_DIR = Path(__file__).resolve().parents[2] / "admin"
