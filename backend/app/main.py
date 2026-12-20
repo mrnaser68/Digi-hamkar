@@ -69,7 +69,7 @@ class Product(Base):
     image_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     category: Mapped[str] = mapped_column(String(100), default="عمومی")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
-    stock: Mapped[int] = mapped_column(Integer, default=0)
+    stock: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     bank_account_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     bank_card_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
     bank_sheba: Mapped[str | None] = mapped_column(String(34), nullable=True)
@@ -114,7 +114,7 @@ with engine.begin() as connection:
     if "seller_id" not in product_existing:
         connection.execute(text("ALTER TABLE products ADD COLUMN seller_id INTEGER"))
     if "stock" not in product_existing:
-        connection.execute(text("ALTER TABLE products ADD COLUMN stock INTEGER NOT NULL DEFAULT 0"))
+        connection.execute(text("ALTER TABLE products ADD COLUMN stock INTEGER"))
     seller_existing = {column["name"] for column in inspect(engine).get_columns("sellers")}
     if "commission_rate" not in seller_existing:
         connection.execute(text("ALTER TABLE sellers ADD COLUMN commission_rate NUMERIC(5, 2) NOT NULL DEFAULT 10.00"))
@@ -132,7 +132,7 @@ with engine.begin() as connection:
         if column not in order_existing:
             connection.execute(text(f"ALTER TABLE orders ADD COLUMN {column} {sql_type}"))
 
-app = FastAPI(title="Digi Hamkar API", description="هسته پلتفرم فروشگاهی دیجی همکار", version="0.5.0")
+app = FastAPI(title="Digi Hamkar API", description="هسته پلتفرم فروشگاهی دیجی همکار", version="0.5.1")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS if "*" not in CORS_ORIGINS else ["*"],
@@ -179,7 +179,7 @@ class ProductCreate(BaseModel):
     bank_sheba: str | None = None
     bank_pol: str | None = None
     seller_id: int | None = None
-    stock: int = Field(default=0, ge=0)
+    stock: int | None = Field(default=None, ge=0)
 
 
 class ProductOut(BaseModel):
@@ -192,7 +192,7 @@ class ProductOut(BaseModel):
     image_url: str | None
     category: str
     is_active: bool
-    stock: int = 0
+    stock: int | None = None
     bank_account_name: str | None = None
     bank_card_number: str | None = None
     bank_sheba: str | None = None
@@ -574,6 +574,13 @@ async def create_order(
         if filename:
             (UPLOAD_DIR / filename).unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail="یک یا چند محصول موجود نیست.")
+    requested_quantities: dict[int, int] = {}
+    for item in order_items:
+        requested_quantities[item.product_id] = requested_quantities.get(item.product_id, 0) + item.quantity
+    for product_id, requested_quantity in requested_quantities.items():
+        product = products[product_id]
+        if product.stock is not None and product.stock < requested_quantity:
+            raise HTTPException(status_code=409, detail=f"موجودی محصول «{product.title}» کافی نیست. موجودی فعلی: {product.stock}")
     for item in order_items:
         product = products[item.product_id]
         if payment_method == "card_to_card" and (not product.bank_card_number or not product.bank_account_name):
@@ -592,6 +599,10 @@ async def create_order(
             "bank_card_number": product.bank_card_number,
             "bank_sheba": product.bank_sheba, "bank_pol": product.bank_pol,
         })
+    for product_id, requested_quantity in requested_quantities.items():
+        product = products[product_id]
+        if product.stock is not None:
+            product.stock -= requested_quantity
     order = Order(
         customer_name=customer_name, phone=phone, address=address,
         items_json=json.dumps(item_snapshots, ensure_ascii=False),
