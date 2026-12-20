@@ -149,8 +149,34 @@ class _StoreHomePageState extends State<StoreHomePage> {
                   },
                 )),
                 const SizedBox(height: 20),
+                if (query.isEmpty && selectedCategory == 'همه' && items.isNotEmpty) ...[
+                  const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                    Text('پیشنهادهای دیجی همکار', style: TextStyle(color: ink, fontWeight: FontWeight.bold, fontSize: 16)),
+                    Text('منتخب فروشگاه', style: TextStyle(color: red, fontSize: 11)),
+                  ]),
+                  const SizedBox(height: 11),
+                  SizedBox(height: 192, child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: items.length > 8 ? 8 : items.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 10),
+                    itemBuilder: (context, index) {
+                      final p = items[index];
+                      return SizedBox(width: 132, child: Card(clipBehavior: Clip.antiAlias, child: InkWell(
+                        onTap: () => setState(() => cart.update(p.id, (v) => v + 1, ifAbsent: () => 1)),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          Expanded(child: p.imageUrl == null || p.imageUrl!.isEmpty
+                            ? const ColoredBox(color: Color(0xFFF1F2F4), child: Icon(Icons.image_outlined, color: Colors.black26, size: 35))
+                            : Image.network(p.imageUrl!, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const ColoredBox(color: Color(0xFFF1F2F4), child: Icon(Icons.broken_image_outlined, color: Colors.black26)))),
+                          Padding(padding: const EdgeInsets.fromLTRB(8, 7, 8, 2), child: Text(p.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: ink, fontSize: 10, fontWeight: FontWeight.w600))),
+                          Padding(padding: const EdgeInsets.fromLTRB(8, 3, 8, 8), child: Text('${p.price} تومان', style: const TextStyle(color: red, fontSize: 10, fontWeight: FontWeight.bold))),
+                        ]),
+                      )));
+                    },
+                  )),
+                  const SizedBox(height: 20),
+                ],
                 Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                  const Text('پیشنهادهای فروشگاه', style: TextStyle(color: ink, fontWeight: FontWeight.bold, fontSize: 16)),
+                  Text(query.isEmpty ? 'همه محصولات' : 'نتایج جست‌وجو', style: const TextStyle(color: ink, fontWeight: FontWeight.bold, fontSize: 16)),
                   Text('${items.length} کالا', style: const TextStyle(color: Colors.black45, fontSize: 11)),
                 ]),
                 const SizedBox(height: 12),
