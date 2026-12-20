@@ -1,17 +1,19 @@
 from __future__ import annotations
 
+import json
 import os
-from dotenv import load_dotenv
-from datetime import datetime, timezone
+import uuid
+from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import Generator
 from pathlib import Path
+from typing import Generator
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Boolean, DateTime, Integer, Numeric, String, Text, create_engine, select
+from sqlalchemy import Boolean, Date, DateTime, Integer, Numeric, String, Text, create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 load_dotenv()
@@ -19,6 +21,10 @@ load_dotenv()
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./digi_hamkar.db")
 ADMIN_API_KEY = os.getenv("ADMIN_API_KEY", "change-this-before-deploy")
 CORS_ORIGINS = [x.strip() for x in os.getenv("CORS_ORIGINS", "*").split(",") if x.strip()]
+UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", str(Path(__file__).resolve().parents[1] / "uploads")))
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+MAX_RECEIPT_BYTES = 5 * 1024 * 1024
+ALLOWED_RECEIPT_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 engine_options = {"connect_args": {"check_same_thread": False}} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, **engine_options)
@@ -31,7 +37,6 @@ class Base(DeclarativeBase):
 
 class Product(Base):
     __tablename__ = "products"
-
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     title: Mapped[str] = mapped_column(String(180), index=True)
     description: Mapped[str] = mapped_column(Text, default="")
@@ -44,7 +49,6 @@ class Product(Base):
 
 class Order(Base):
     __tablename__ = "orders"
-
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     customer_name: Mapped[str] = mapped_column(String(160))
     phone: Mapped[str] = mapped_column(String(30), index=True)
@@ -52,17 +56,30 @@ class Order(Base):
     items_json: Mapped[str] = mapped_column(Text)
     total_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     status: Mapped[str] = mapped_column(String(30), default="new", index=True)
+    payment_method: Mapped[str] = mapped_column(String(30), default="card_to_card")
+    payment_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    receipt_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    payment_status: Mapped[str] = mapped_column(String(30), default="pending")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
 Base.metadata.create_all(bind=engine)
 
-app = FastAPI(
-    title="Digi Hamkar API",
-    description="هسته اولیه پلتفرم فروشگاهی دیجی همکار",
-    version="0.1.0",
-)
+# Add new columns safely for databases created by earlier MVP versions.
+from sqlalchemy import inspect, text
+with engine.begin() as connection:
+    existing = {column["name"] for column in inspect(engine).get_columns("orders")}
+    additions = {
+        "payment_method": "VARCHAR(30) NOT NULL DEFAULT 'card_to_card'",
+        "payment_date": "DATE",
+        "receipt_path": "VARCHAR(500)",
+        "payment_status": "VARCHAR(30) NOT NULL DEFAULT 'pending'",
+    }
+    for column, sql_type in additions.items():
+        if column not in existing:
+            connection.execute(text(f"ALTER TABLE orders ADD COLUMN {column} {sql_type}"))
 
+app = FastAPI(title="Digi Hamkar API", description="هسته پلتفرم فروشگاهی دیجی همکار", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS if "*" not in CORS_ORIGINS else ["*"],
@@ -82,7 +99,6 @@ class ProductCreate(BaseModel):
 
 class ProductOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-
     id: int
     title: str
     description: str
@@ -97,15 +113,12 @@ class OrderItem(BaseModel):
     quantity: int = Field(ge=1, le=100)
 
 
-class OrderCreate(BaseModel):
-    customer_name: str = Field(min_length=2, max_length=160)
-    phone: str = Field(min_length=8, max_length=30)
-    address: str = Field(min_length=5)
-    items: list[OrderItem] = Field(min_length=1)
-
-
 class OrderStatusUpdate(BaseModel):
     status: str = Field(pattern="^(new|processing|shipped|completed|cancelled)$")
+
+
+class PaymentStatusUpdate(BaseModel):
+    payment_status: str = Field(pattern="^(pending|verified|rejected|unpaid)$")
 
 
 class OrderOut(BaseModel):
@@ -115,6 +128,10 @@ class OrderOut(BaseModel):
     address: str
     total_amount: Decimal
     status: str
+    payment_method: str
+    payment_date: date | None
+    receipt_url: str | None
+    payment_status: str
     created_at: datetime
 
 
@@ -128,12 +145,19 @@ def get_db() -> Generator[Session, None, None]:
 
 def require_admin(x_admin_api_key: str | None = Header(default=None)) -> None:
     if not ADMIN_API_KEY or ADMIN_API_KEY == "change-this-before-deploy":
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="ابتدا ADMIN_API_KEY امن را در تنظیمات سرور قرار دهید.",
-        )
+        raise HTTPException(status_code=503, detail="ابتدا ADMIN_API_KEY امن را در تنظیمات سرور قرار دهید.")
     if x_admin_api_key != ADMIN_API_KEY:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="کلید مدیریت نامعتبر است.")
+        raise HTTPException(status_code=401, detail="کلید مدیریت نامعتبر است.")
+
+
+def order_out(order: Order) -> dict:
+    return {
+        "id": order.id, "customer_name": order.customer_name, "phone": order.phone,
+        "address": order.address, "total_amount": order.total_amount, "status": order.status,
+        "payment_method": order.payment_method, "payment_date": order.payment_date,
+        "receipt_url": f"/uploads/{order.receipt_path}" if order.receipt_path else None,
+        "payment_status": order.payment_status, "created_at": order.created_at,
+    }
 
 
 @app.get("/")
@@ -147,13 +171,9 @@ def health() -> dict:
 
 
 @app.get("/api/v1/products", response_model=list[ProductOut])
-def list_products(
-    q: str | None = Query(default=None, max_length=100),
-    category: str | None = None,
-    limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_db),
-) -> list[Product]:
+def list_products(q: str | None = Query(default=None, max_length=100), category: str | None = None,
+                  limit: int = Query(default=20, ge=1, le=100), offset: int = Query(default=0, ge=0),
+                  db: Session = Depends(get_db)) -> list[Product]:
     stmt = select(Product).where(Product.is_active.is_(True)).order_by(Product.id.desc())
     if q:
         stmt = stmt.where(Product.title.ilike(f"%{q}%"))
@@ -184,53 +204,92 @@ def admin_list_products(db: Session = Depends(get_db)) -> list[Product]:
     return list(db.scalars(select(Product).order_by(Product.id.desc())).all())
 
 
-@app.get("/api/v1/admin/orders", response_model=list[OrderOut], dependencies=[Depends(require_admin)])
-def list_orders(
-    order_status: str | None = Query(default=None, alias="status"),
-    db: Session = Depends(get_db),
-) -> list[Order]:
+@app.get("/api/v1/admin/orders", dependencies=[Depends(require_admin)])
+def list_orders(order_status: str | None = Query(default=None, alias="status"),
+                db: Session = Depends(get_db)) -> list[dict]:
     stmt = select(Order).order_by(Order.id.desc())
     if order_status:
         stmt = stmt.where(Order.status == order_status)
-    return list(db.scalars(stmt).all())
+    return [order_out(order) for order in db.scalars(stmt).all()]
 
 
-@app.patch("/api/v1/admin/orders/{order_id}/status", response_model=OrderOut, dependencies=[Depends(require_admin)])
-def update_order_status(order_id: int, payload: OrderStatusUpdate, db: Session = Depends(get_db)) -> Order:
+@app.patch("/api/v1/admin/orders/{order_id}/status", dependencies=[Depends(require_admin)])
+def update_order_status(order_id: int, payload: OrderStatusUpdate, db: Session = Depends(get_db)) -> dict:
     order = db.get(Order, order_id)
     if not order:
         raise HTTPException(status_code=404, detail="سفارش پیدا نشد.")
     order.status = payload.status
     db.commit()
     db.refresh(order)
-    return order
+    return order_out(order)
 
 
-@app.post("/api/v1/orders", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
-def create_order(payload: OrderCreate, db: Session = Depends(get_db)) -> Order:
-    product_ids = [item.product_id for item in payload.items]
-    products = {
-        product.id: product
-        for product in db.scalars(select(Product).where(Product.id.in_(product_ids), Product.is_active.is_(True))).all()
-    }
+@app.patch("/api/v1/admin/orders/{order_id}/payment", dependencies=[Depends(require_admin)])
+def update_payment_status(order_id: int, payload: PaymentStatusUpdate, db: Session = Depends(get_db)) -> dict:
+    order = db.get(Order, order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="سفارش پیدا نشد.")
+    order.payment_status = payload.payment_status
+    db.commit()
+    db.refresh(order)
+    return order_out(order)
+
+
+@app.post("/api/v1/orders", status_code=status.HTTP_201_CREATED)
+async def create_order(
+    customer_name: str = Form(min_length=2, max_length=160),
+    phone: str = Form(min_length=8, max_length=30),
+    address: str = Form(min_length=5),
+    items: str = Form(),
+    payment_method: str = Form(),
+    payment_date: date | None = Form(default=None),
+    receipt: UploadFile | None = File(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    allowed_methods = {"card_to_card", "pol", "sheba", "escrow", "credit"}
+    if payment_method not in allowed_methods:
+        raise HTTPException(status_code=422, detail="روش پرداخت معتبر نیست.")
+    try:
+        order_items = [OrderItem(**item) for item in json.loads(items)]
+    except Exception:
+        raise HTTPException(status_code=422, detail="فهرست محصولات سفارش معتبر نیست.")
+    if not order_items:
+        raise HTTPException(status_code=422, detail="سبد خرید خالی است.")
+    if payment_method in {"card_to_card", "pol", "sheba"} and receipt is None:
+        raise HTTPException(status_code=400, detail="برای پرداخت بانکی، بارگذاری تصویر رسید الزامی است.")
+    if receipt and receipt.filename:
+        if receipt.content_type not in ALLOWED_RECEIPT_TYPES:
+            raise HTTPException(status_code=400, detail="فرمت رسید باید JPG، PNG یا WEBP باشد.")
+        content = await receipt.read(MAX_RECEIPT_BYTES + 1)
+        if len(content) > MAX_RECEIPT_BYTES:
+            raise HTTPException(status_code=400, detail="حجم تصویر رسید نباید بیشتر از ۵ مگابایت باشد.")
+        extension = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}[receipt.content_type]
+        filename = f"{uuid.uuid4().hex}{extension}"
+        (UPLOAD_DIR / filename).write_bytes(content)
+    else:
+        filename = None
+
+    product_ids = [item.product_id for item in order_items]
+    products = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(product_ids), Product.is_active.is_(True))).all()}
     if len(products) != len(set(product_ids)):
+        if filename:
+            (UPLOAD_DIR / filename).unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail="یک یا چند محصول موجود نیست.")
-    total = sum((products[item.product_id].price * item.quantity for item in payload.items), Decimal("0"))
+    total = sum((products[item.product_id].price * item.quantity for item in order_items), Decimal("0"))
     order = Order(
-        customer_name=payload.customer_name,
-        phone=payload.phone,
-        address=payload.address,
-        items_json=__import__("json").dumps([item.model_dump() for item in payload.items], ensure_ascii=False),
-        total_amount=total,
-        status="new",
+        customer_name=customer_name, phone=phone, address=address,
+        items_json=json.dumps([item.model_dump() for item in order_items], ensure_ascii=False),
+        total_amount=total, status="new", payment_method=payment_method,
+        payment_date=payment_date, receipt_path=filename,
+        payment_status="pending" if payment_method in {"card_to_card", "pol", "sheba"} else "unpaid",
     )
     db.add(order)
     db.commit()
     db.refresh(order)
-    return order
+    return order_out(order)
 
 
-# پنل مدیریت به‌صورت فایل استاتیک از همان سرور API ارائه می‌شود.
 ADMIN_DIR = Path(__file__).resolve().parents[2] / "admin"
+app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 if ADMIN_DIR.exists():
     app.mount("/admin", StaticFiles(directory=str(ADMIN_DIR), html=True), name="admin")
