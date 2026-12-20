@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: digi-hamkar-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_API_KEY
+        generateValue: true
+      - key: REMINDER_JOB_SECRET
+        generateValue: true
+      - key: PAYMENT_TIMEZONE
+        value: Asia/Tehran
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: SMS_API_URL
+        sync: false
+      - key: SMS_API_TOKEN
+        sync: false
+      - key: SMS_SENDER
+        sync: false
