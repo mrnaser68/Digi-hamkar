@@ -22,11 +22,11 @@ class DigiHamkarApp extends StatelessWidget {
 }
 
 class Product {
-  const Product({required this.id, required this.title, required this.price, required this.category, this.imageUrl, this.description = ''});
-  final int id; final String title; final num price; final String category; final String? imageUrl; final String description;
+  const Product({required this.id, required this.title, required this.price, required this.category, this.imageUrl, this.description = '', this.bankAccountName, this.bankCardNumber, this.bankSheba, this.bankPol});
+  final int id; final String title; final num price; final String category; final String? imageUrl; final String description; final String? bankAccountName, bankCardNumber, bankSheba, bankPol;
   factory Product.fromJson(Map<String, dynamic> j) => Product(
     id: j['id'] as int, title: j['title'] as String, price: j['price'] as num,
-    category: (j['category'] ?? 'عمومی') as String, imageUrl: j['image_url'] as String?, description: (j['description'] ?? '') as String);
+    category: (j['category'] ?? 'عمومی') as String, imageUrl: j['image_url'] as String?, description: (j['description'] ?? '') as String, bankAccountName: j['bank_account_name'] as String?, bankCardNumber: j['bank_card_number'] as String?, bankSheba: j['bank_sheba'] as String?, bankPol: j['bank_pol'] as String?);
 }
 
 class StoreHomePage extends StatefulWidget {
@@ -225,6 +225,21 @@ class _StoreHomePageState extends State<StoreHomePage> {
               ],
               onChanged: submitting ? null : (v) => setSheetState(() { if (v != null) paymentMethod = v; }),
             ),
+            if (paymentMethod == 'card_to_card' || paymentMethod == 'pol' || paymentMethod == 'sheba') ...[
+              const SizedBox(height: 10),
+              Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFFFFF8E8), borderRadius: BorderRadius.circular(12)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  const Text('اطلاعات حساب فروشنده برای هر کالا', textDirection: TextDirection.rtl, style: TextStyle(fontWeight: FontWeight.bold, color: ink)),
+                  const SizedBox(height: 7),
+                  ...chosen.map((p) => Padding(padding: const EdgeInsets.only(top: 7), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Text(p.title, textDirection: TextDirection.rtl, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    Text('به نام: ${p.bankAccountName ?? 'ثبت نشده'}', textDirection: TextDirection.rtl, style: const TextStyle(fontSize: 12)),
+                    if (paymentMethod == 'card_to_card') Text('شماره کارت: ${p.bankCardNumber ?? 'ثبت نشده'}', textDirection: TextDirection.ltr, textAlign: TextAlign.right, style: const TextStyle(fontSize: 12)),
+                    if (paymentMethod == 'sheba') Text('شماره شبا: ${p.bankSheba ?? 'ثبت نشده'}', textDirection: TextDirection.ltr, textAlign: TextAlign.right, style: const TextStyle(fontSize: 12)),
+                    if (paymentMethod == 'pol') Text('شناسه/اطلاعات پل: ${p.bankPol ?? 'ثبت نشده'}', textDirection: TextDirection.rtl, style: const TextStyle(fontSize: 12)),
+                  ]))),
+                ])),
+            ],
             const SizedBox(height: 10),
             OutlinedButton.icon(
               onPressed: submitting ? null : () async {
@@ -233,7 +248,7 @@ class _StoreHomePageState extends State<StoreHomePage> {
                 if (selected != null) setSheetState(() => paymentDate = selected);
               },
               icon: const Icon(Icons.calendar_month),
-              label: Text('تاریخ پرداخت / سررسید: ${paymentDate.year}/${paymentDate.month.toString().padLeft(2, '0')}/${paymentDate.day.toString().padLeft(2, '0')}'),
+              label: Text('${paymentMethod == 'credit' || paymentMethod == 'escrow' ? 'تاریخ سررسید' : 'تاریخ پرداخت'}: ${paymentDate.year}/${paymentDate.month.toString().padLeft(2, '0')}/${paymentDate.day.toString().padLeft(2, '0')}'),
             ),
             if (paymentMethod == 'card_to_card' || paymentMethod == 'pol' || paymentMethod == 'sheba') ...[
               const SizedBox(height: 6),
@@ -264,7 +279,7 @@ class _StoreHomePageState extends State<StoreHomePage> {
                     'address': address.text.trim(),
                     'items': jsonEncode(cart.entries.map((e) => {'product_id': e.key, 'quantity': e.value}).toList()),
                     'payment_method': paymentMethod,
-                    'payment_date': paymentDate.toIso8601String().substring(0, 10),
+                    if (paymentMethod == 'credit' || paymentMethod == 'escrow') 'due_date': paymentDate.toIso8601String().substring(0, 10) else 'payment_date': paymentDate.toIso8601String().substring(0, 10),
                   });
                   if (receipt != null) request.files.add(await http.MultipartFile.fromPath('receipt', receipt!.path));
                   final streamed = await request.send().timeout(const Duration(seconds: 35));
