@@ -21,6 +21,24 @@ class DigiHamkarApp extends StatelessWidget {
   );
 }
 
+String formatToman(num value) {
+  final raw = value == value.roundToDouble()
+      ? value.toStringAsFixed(0)
+      : value.toString();
+  final parts = raw.split('.');
+  final integer = parts.first;
+  final grouped = integer.replaceAllMapped(
+    RegExp(r'\B(?=(\d{3})+(?!\d))'),
+    (_) => '٬',
+  );
+  final persianDigits = (grouped + (parts.length > 1 ? '.${parts[1]}' : ''))
+      .replaceAll('0', '۰').replaceAll('1', '۱').replaceAll('2', '۲')
+      .replaceAll('3', '۳').replaceAll('4', '۴').replaceAll('5', '۵')
+      .replaceAll('6', '۶').replaceAll('7', '۷').replaceAll('8', '۸')
+      .replaceAll('9', '۹');
+  return persianDigits;
+}
+
 class Product {
   const Product({required this.id, required this.title, required this.price, required this.category, this.imageUrl, this.description = '', this.bankAccountName, this.bankCardNumber, this.bankSheba, this.bankPol});
   final int id; final String title; final num price; final String category; final String? imageUrl; final String description; final String? bankAccountName, bankCardNumber, bankSheba, bankPol;
@@ -166,7 +184,7 @@ class _StoreHomePageState extends State<StoreHomePage> {
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       Expanded(child: productImage(p, 35)),
                       Padding(padding: const EdgeInsets.fromLTRB(8, 7, 8, 2), child: Text(p.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: ink, fontSize: 10, fontWeight: FontWeight.w600))),
-                      Padding(padding: const EdgeInsets.fromLTRB(8, 3, 8, 8), child: Text(p.price.toString() + ' تومان', style: const TextStyle(color: red, fontSize: 10, fontWeight: FontWeight.bold))),
+                      Padding(padding: const EdgeInsets.fromLTRB(8, 3, 8, 8), child: Text(formatToman(p.price) + ' تومان', style: const TextStyle(color: red, fontSize: 10, fontWeight: FontWeight.bold))),
                     ]))));
                 })),
               const SizedBox(height: 20),
@@ -231,12 +249,12 @@ class _StoreHomePageState extends State<StoreHomePage> {
               IconButton(onPressed: submitting ? null : () => setSheetState(() { final n = (cart[p.id] ?? 1) - 1; if (n <= 0) { cart.remove(p.id); } else { cart[p.id] = n; } }), icon: const Icon(Icons.remove_circle_outline, size: 20)),
               Text((cart[p.id] ?? 0).toString(), style: const TextStyle(color: ink)),
               IconButton(onPressed: submitting ? null : () => setSheetState(() => cart[p.id] = (cart[p.id] ?? 0) + 1), icon: const Icon(Icons.add_circle_outline, size: 20)),
-              Text((p.price * (cart[p.id] ?? 0)).toString() + ' تومان', style: const TextStyle(color: red, fontSize: 10, fontWeight: FontWeight.bold)),
+              Text(formatToman(p.price * (cart[p.id] ?? 0)) + ' تومان', style: const TextStyle(color: red, fontSize: 10, fontWeight: FontWeight.bold)),
             ]))),
             const Divider(height: 22),
             Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
               const Text('مبلغ کل', style: TextStyle(color: ink, fontWeight: FontWeight.bold)),
-              Text(total.toString() + ' تومان', style: const TextStyle(color: red, fontWeight: FontWeight.bold, fontSize: 16)),
+              Text(formatToman(total) + ' تومان', style: const TextStyle(color: red, fontWeight: FontWeight.bold, fontSize: 16)),
             ]),
             const SizedBox(height: 16),
             const Text('اطلاعات تحویل سفارش', style: TextStyle(color: ink, fontWeight: FontWeight.bold)),
@@ -359,7 +377,7 @@ class ProductDetailPage extends StatelessWidget {
       const SizedBox(height: 18),
       Text(product.title, textDirection: TextDirection.rtl, style: const TextStyle(color: ink, fontSize: 20, fontWeight: FontWeight.bold)),
       const SizedBox(height: 9), Text(product.category, style: const TextStyle(color: Colors.black54)),
-      const SizedBox(height: 18), Text(product.price.toString() + ' تومان', style: const TextStyle(color: red, fontWeight: FontWeight.bold, fontSize: 20)),
+      const SizedBox(height: 18), Text(formatToman(product.price) + ' تومان', style: const TextStyle(color: red, fontWeight: FontWeight.bold, fontSize: 20)),
       const SizedBox(height: 22), const Text('توضیحات محصول', style: TextStyle(color: ink, fontWeight: FontWeight.bold, fontSize: 16)),
       const SizedBox(height: 8), Text(product.description.isEmpty ? 'توضیحی برای این محصول ثبت نشده است.' : product.description, textDirection: TextDirection.rtl, style: const TextStyle(color: Colors.black87, height: 1.8)),
       const SizedBox(height: 28),
