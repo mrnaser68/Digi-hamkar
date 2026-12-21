@@ -24,9 +24,36 @@ class DigiHamkarApp extends StatelessWidget {
 class Product {
   const Product({required this.id, required this.title, required this.price, required this.category, this.imageUrl, this.description = '', this.bankAccountName, this.bankCardNumber, this.bankSheba, this.bankPol});
   final int id; final String title; final num price; final String category; final String? imageUrl; final String description; final String? bankAccountName, bankCardNumber, bankSheba, bankPol;
+  static num _number(dynamic value, String field) {
+    if (value is num) return value;
+    if (value is String) {
+      // Accept numeric JSON strings as well as numbers from PostgreSQL/API serializers.
+      final normalized = value
+          .replaceAll(',', '')
+          .replaceAll('٬', '')
+          .replaceAll('٫', '.')
+          .replaceAll('۰', '0').replaceAll('۱', '1').replaceAll('۲', '2')
+          .replaceAll('۳', '3').replaceAll('۴', '4').replaceAll('۵', '5')
+          .replaceAll('۶', '6').replaceAll('۷', '7').replaceAll('۸', '8')
+          .replaceAll('۹', '9')
+          .trim();
+      final parsed = num.tryParse(normalized);
+      if (parsed != null) return parsed;
+    }
+    throw FormatException('مقدار $field در اطلاعات محصول عدد معتبر نیست.');
+  }
+
   factory Product.fromJson(Map<String, dynamic> j) => Product(
-    id: j['id'] as int, title: j['title'] as String, price: j['price'] as num,
-    category: (j['category'] ?? 'عمومی') as String, imageUrl: j['image_url'] as String?, description: (j['description'] ?? '') as String, bankAccountName: j['bank_account_name'] as String?, bankCardNumber: j['bank_card_number'] as String?, bankSheba: j['bank_sheba'] as String?, bankPol: j['bank_pol'] as String?);
+    id: _number(j['id'], 'شناسه').toInt(),
+    title: (j['title'] ?? '').toString(),
+    price: _number(j['price'], 'قیمت'),
+    category: (j['category'] ?? 'عمومی').toString(),
+    imageUrl: j['image_url']?.toString(),
+    description: (j['description'] ?? '').toString(),
+    bankAccountName: j['bank_account_name']?.toString(),
+    bankCardNumber: j['bank_card_number']?.toString(),
+    bankSheba: j['bank_sheba']?.toString(),
+    bankPol: j['bank_pol']?.toString());
 }
 
 class StoreHomePage extends StatefulWidget {
