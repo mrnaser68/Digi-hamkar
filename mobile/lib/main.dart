@@ -210,7 +210,7 @@ class _StoreHomePageState extends State<StoreHomePage> {
                     Padding(padding: const EdgeInsets.fromLTRB(9, 9, 9, 3), child: Text(p.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: ink, fontWeight: FontWeight.w600, fontSize: 12))),
                     Padding(padding: const EdgeInsets.symmetric(horizontal: 9), child: Text(p.category, style: const TextStyle(fontSize: 10, color: Colors.black45))),
                     Padding(padding: const EdgeInsets.fromLTRB(8, 5, 8, 7), child: Row(children: [
-                      Expanded(child: Text(p.price.toString() + ' تومان', style: const TextStyle(color: ink, fontWeight: FontWeight.bold, fontSize: 11))),
+                      Expanded(child: Text(formatToman(p.price) + ' تومان', style: const TextStyle(color: ink, fontWeight: FontWeight.bold, fontSize: 11))),
                       InkWell(onTap: () => addToCart(p), borderRadius: BorderRadius.circular(8),
                         child: Container(padding: const EdgeInsets.all(7), decoration: BoxDecoration(color: red, borderRadius: BorderRadius.circular(8)),
                           child: const Icon(Icons.add_shopping_cart, color: Colors.white, size: 17))),
